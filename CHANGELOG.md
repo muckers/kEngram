@@ -6,6 +6,40 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+**Upgrade note:** migration `0013` adds one nullable column
+(`thoughts.tags_extractor_prompt_sha`). Run `kengram backup`, then
+`kengram migrate`, before starting the new binary: `serve`, `worker` and
+`tag` read the column. No retag is needed; existing tags keep their
+provenance, and the bundled prompt is unchanged (v16).
+
+### Added
+- **Tagger prompts from files, with a user-message template.**
+  `[tagger].user_template_file` (env `KENGRAM_TAGGER__USER_TEMPLATE_FILE`)
+  joins the existing `system_prompt_file`: the user message becomes a
+  template with exactly one `{{thought}}` placeholder (startup fails
+  otherwise). The bundled default is still the bare thought. A custom
+  template counts as a custom prompt for provenance binding, so it needs a
+  `model_version` other than the bundled one. Eval arms take
+  `user_template_file` too.
+- **Prompt-hash provenance.** Every tag write stamps
+  `tags_extractor_prompt_sha`: 12 hex characters of SHA-256 over the system
+  prompt plus the user template, before per-scope vocabulary is appended.
+  `kengram tag --rerun` also selects thoughts tagged under a different
+  prompt sha (NULL is left alone). `kengram stats` gains a "Tagged by"
+  breakdown (model, version, prompt sha); `get_thought` provenance, tag
+  snapshots and eval reports carry the sha, and the worker logs it at
+  startup.
+- **Prompt v17b, opt-in** (`eval/prompts/v17b/`): wraps the thought as data
+  to tag, which removed structured-output failures where a model answered a
+  discussion-style thought instead of tagging it, and tightens
+  `action_items` and `dates_mentioned`. On golden-v1 it raised action-item
+  F1 and dates on both models tested, with kind unchanged or better (table
+  in `docs/tagger-improvements.md`). To use it, point `system_prompt_file`
+  and `user_template_file` at those files and set `model_version = 17`.
+- **`[tagger].reasoning_effort`** (env `KENGRAM_TAGGER__REASONING_EFFORT`),
+  sent as the chat request's `reasoning_effort` for the OpenAI-compatible
+  tagger. Opt-in; omitted from the request when unset (#17).
+
 ### Changed
 - **The web `/scopes` tree now draws real connector lines.** Indentation
   is bridged by continuous 1px CSS rails + elbows per nesting level
