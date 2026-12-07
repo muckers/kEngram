@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-06
+
+Tagger prompts become a file edit instead of a code change, and every tag
+now records which prompt produced it. The release also adds an opt-in v17b
+prompt and the `[tagger].reasoning_effort` option, and draws real connector
+lines in the web scope tree. One migration (`0013`, a nullable column); the
+bundled prompt is unchanged, so existing tags stay comparable and no retag
+is required.
+
 **Upgrade note:** migration `0013` adds one nullable column
 (`thoughts.tags_extractor_prompt_sha`). Run `kengram backup`, then
 `kengram migrate`, before starting the new binary: `serve`, `worker` and
@@ -210,7 +219,8 @@ thoughts in Postgres + pgvector and exposes them to any MCP-capable client.
 - No Prometheus metrics or eval suite yet (remaining M7 scope).
 - Tagger output quality varies by base model; tags are advisory only.
 
-[Unreleased]: https://github.com/muckers/kEngram/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/muckers/kEngram/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/muckers/kEngram/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/muckers/kEngram/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/muckers/kEngram/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/muckers/kEngram/compare/v0.2.0...v0.3.0

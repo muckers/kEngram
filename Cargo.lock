@@ -1662,7 +1662,7 @@ dependencies = [
 
 [[package]]
 name = "kengram-cli"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1691,7 +1691,7 @@ dependencies = [
 
 [[package]]
 name = "kengram-core"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1705,7 +1705,7 @@ dependencies = [
 
 [[package]]
 name = "kengram-embed"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "kengram-core",
@@ -1720,7 +1720,7 @@ dependencies = [
 
 [[package]]
 name = "kengram-extract"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "kengram-core",
@@ -1738,7 +1738,7 @@ dependencies = [
 
 [[package]]
 name = "kengram-mcp"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "kengram-core",
@@ -1760,7 +1760,7 @@ dependencies = [
 
 [[package]]
 name = "kengram-storage"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "kengram-core",
  "pgvector",
@@ -1776,7 +1776,7 @@ dependencies = [
 
 [[package]]
 name = "kengram-tagger-deterministic"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1798,7 +1798,7 @@ dependencies = [
 
 [[package]]
 name = "kengram-tagger-protocol"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "kengram-core",
  "serde",
@@ -1807,7 +1807,7 @@ dependencies = [
 
 [[package]]
 name = "kengram-web"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "askama",
  "axum",
