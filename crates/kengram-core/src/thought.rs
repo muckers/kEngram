@@ -70,6 +70,11 @@ pub struct Thought {
     pub tags: Tags,
     pub tags_extractor_model: Option<String>,
     pub tags_extractor_version: Option<i32>,
+    /// Short hash of the tagger prompt (system prompt + user template) that
+    /// produced `tags`. `None` for untagged thoughts, tags written before
+    /// migration 0013, and taggers that own no prompt (HTTP sidecar).
+    #[serde(default)]
+    pub tags_extractor_prompt_sha: Option<String>,
     #[serde(with = "time::serde::rfc3339::option")]
     pub tags_extracted_at: Option<OffsetDateTime>,
 }
@@ -141,6 +146,7 @@ mod tests {
             tags: Tags::default(),
             tags_extractor_model: None,
             tags_extractor_version: None,
+            tags_extractor_prompt_sha: None,
             tags_extracted_at: None,
         }
     }

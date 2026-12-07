@@ -280,6 +280,13 @@ pub struct TaggerConfig {
     /// `model_version` so `thoughts.tags_extractor_version` remains
     /// meaningful provenance.
     pub system_prompt_file: Option<PathBuf>,
+    /// Path to a file holding the user-message template: the text sent as the
+    /// user turn, with `{{thought}}` (exactly once) where the thought's
+    /// content goes. `None` means `kengram_extract::BUNDLED_USER_TEMPLATE`.
+    /// Counts as a custom prompt for the provenance binding, like
+    /// `system_prompt_file`. Either file's content is hashed into
+    /// `thoughts.tags_extractor_prompt_sha`.
+    pub user_template_file: Option<PathBuf>,
     /// When true, the tagger receives a controlled-vocabulary hint section
     /// listing the top topic and entity terms already used in the thought's
     /// scope. Encourages the model to prefer established terms over coining
@@ -352,6 +359,7 @@ impl Default for TaggerConfig {
             timeout_seconds: 60,
             temperature: 0.2,
             system_prompt_file: None,
+            user_template_file: None,
             scope_vocab_enabled: true,
             scope_vocab_size: 50,
             reasoning_effort: None,

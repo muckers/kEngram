@@ -553,6 +553,7 @@ pub fn get_thought_response_json(resp: &GetThoughtResponse) -> serde_json::Value
             "tags": resp.thought.tags,
             "tags_extractor_model": resp.thought.tags_extractor_model,
             "tags_extractor_version": resp.thought.tags_extractor_version,
+            "tags_extractor_prompt_sha": resp.thought.tags_extractor_prompt_sha,
             "tags_extracted_at": resp.thought.tags_extracted_at.and_then(|t| t.format(&time::format_description::well_known::Rfc3339).ok()),
             "retracted_at": resp.retracted_at.and_then(|t| t.format(&time::format_description::well_known::Rfc3339).ok()),
             "retracted_reason": resp.retracted_reason,
@@ -817,7 +818,7 @@ mod tests {
     /// path (bypassing the drainer).
     async fn cap_with_tags(pool: &PgPool, content: &str, tags: Tags) -> ThoughtId {
         let id = cap(pool, content, "global").await;
-        kengram_storage::update_thought_tags(pool, id, &tags, "fake/tagger", 1)
+        kengram_storage::update_thought_tags(pool, id, &tags, "fake/tagger", 1, None)
             .await
             .unwrap();
         id

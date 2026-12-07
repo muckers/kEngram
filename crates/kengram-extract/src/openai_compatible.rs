@@ -42,6 +42,12 @@ pub struct OpenAICompatibleConfig {
     /// meaningful provenance. A WARN is emitted at construction when this
     /// is `Some(_)`.
     pub system_prompt: Option<String>,
+    /// Override the bundled user-message template (`BUNDLED_USER_TEMPLATE`).
+    /// The template must contain the placeholder `{{thought}}` exactly once;
+    /// the thought's content replaces it. Like `system_prompt`, `Some(_)`
+    /// counts as a custom prompt for the provenance binding (the stamped
+    /// `model_version` must differ from the bundled one).
+    pub user_template: Option<String>,
     /// Optional OpenAI-style `reasoning_effort` (`"none"`, `"low"`,
     /// `"medium"`, `"high"`) sent with every request. `None` (the default)
     /// omits the field, so backends that don't know it see no change. Set it
@@ -63,6 +69,7 @@ impl OpenAICompatibleConfig {
             timeout: Duration::from_secs(60),
             temperature: 0.2,
             system_prompt: None,
+            user_template: None,
             reasoning_effort: None,
         }
     }
@@ -81,6 +88,7 @@ impl OpenAICompatibleConfig {
             timeout: Duration::from_secs(60),
             temperature: 0.2,
             system_prompt: None,
+            user_template: None,
             reasoning_effort: None,
         }
     }
@@ -255,6 +263,11 @@ pub struct OpenAICompatibleTagger {
     /// override. Stored at construction so `tag()` doesn't re-resolve on
     /// every request.
     system_prompt: String,
+    /// Resolved user-message template (bundled or operator override); holds
+    /// exactly one `{{thought}}` placeholder.
+    user_template: String,
+    /// `prompt_sha_of(system_prompt, user_template)`, computed once.
+    prompt_sha: String,
     /// Stored alongside the client so the timeout-error path reports the
     /// actual configured value (the reqwest client owns the same duration
     /// internally but doesn't expose it).
@@ -284,10 +297,11 @@ impl OpenAICompatibleTagger {
         // prompt text is what made a dogfood session misread
         // constant-prompt/varying-model runs as varying-prompt.) `--force`
         // covers the "retag regardless of version" use the override used to hack.
-        match (config.system_prompt.is_some(), config.model_version) {
+        let custom_prompt = config.system_prompt.is_some() || config.user_template.is_some();
+        match (custom_prompt, config.model_version) {
             (false, v) if v != BUNDLED_TAGGER_VERSION => {
                 return Err(TaggerError::Misconfigured(format!(
-                    "model_version={v} but no custom system_prompt is set; the bundled prompt is \
+                    "model_version={v} but no custom system_prompt or user_template is set; the bundled prompt is \
                      version {BUNDLED_TAGGER_VERSION}. Remove the model_version override (it tracks \
                      the bundled version by default) or set a custom system_prompt. The stamp must \
                      not drift from the prompt; use `kengram tag --force` to retag regardless of version."
@@ -295,7 +309,7 @@ impl OpenAICompatibleTagger {
             }
             (true, v) if v == BUNDLED_TAGGER_VERSION => {
                 return Err(TaggerError::Misconfigured(format!(
-                    "a custom system_prompt is set but model_version is still the bundled default \
+                    "a custom system_prompt or user_template is set but model_version is still the bundled default \
                      ({BUNDLED_TAGGER_VERSION}); set an explicit distinct model_version so \
                      tags_extractor_version partitions custom-prompt tags from bundled-prompt tags."
                 )));
@@ -309,6 +323,18 @@ impl OpenAICompatibleTagger {
             Some(custom) => custom,
             None => BUNDLED_TAGGER_PROMPT.to_string(),
         };
+        let user_template = match config.user_template {
+            Some(custom) => custom,
+            None => BUNDLED_USER_TEMPLATE.to_string(),
+        };
+        let placeholders = user_template.matches(THOUGHT_PLACEHOLDER).count();
+        if placeholders != 1 {
+            return Err(TaggerError::Misconfigured(format!(
+                "the tagger user_template must contain {THOUGHT_PLACEHOLDER} exactly once \
+                 (found {placeholders}); it marks where the thought's content goes."
+            )));
+        }
+        let prompt_sha = prompt_sha_of(&system_prompt, &user_template);
 
         let client = Client::builder()
             .timeout(config.timeout)
@@ -323,10 +349,37 @@ impl OpenAICompatibleTagger {
             temperature: config.temperature,
             reasoning_effort: config.reasoning_effort,
             system_prompt,
+            user_template,
+            prompt_sha,
             timeout_seconds: config.timeout.as_secs(),
             client,
         })
     }
+}
+
+/// Placeholder in a user-message template that the thought's content replaces.
+pub const THOUGHT_PLACEHOLDER: &str = "{{thought}}";
+
+/// The bundled user-message template: the thought's content alone, exactly
+/// what v16 and earlier sent. Changing it changes what the model sees, so it
+/// is versioned together with `BUNDLED_TAGGER_PROMPT` / `BUNDLED_TAGGER_VERSION`.
+pub const BUNDLED_USER_TEMPLATE: &str = "{{thought}}";
+
+/// Short content hash identifying a prompt: the first 12 hex digits of
+/// SHA-256 over the system prompt, a NUL separator and the user template.
+/// The per-scope vocabulary section is appended at request time and is NOT
+/// part of the hash (it varies by scope and over time by design).
+pub fn prompt_sha_of(system_prompt: &str, user_template: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(system_prompt.as_bytes());
+    h.update([0u8]);
+    h.update(user_template.as_bytes());
+    h.finalize()
+        .iter()
+        .take(6)
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// The bundled tagger system prompt. Exposed `pub const` so operators can
@@ -554,6 +607,10 @@ impl Tagger for OpenAICompatibleTagger {
         self.model_version
     }
 
+    fn prompt_sha(&self) -> Option<&str> {
+        Some(&self.prompt_sha)
+    }
+
     async fn tag(
         &self,
         thought_content: &str,
@@ -578,7 +635,9 @@ impl Tagger for OpenAICompatibleTagger {
             },
             ChatMessage {
                 role: "user",
-                content: thought_content.to_string(),
+                content: self
+                    .user_template
+                    .replacen(THOUGHT_PLACEHOLDER, thought_content, 1),
             },
         ];
         let body = ChatRequestBody {
@@ -756,6 +815,7 @@ mod tests {
             timeout: Duration::from_secs(2),
             temperature: 0.0,
             system_prompt: None,
+            user_template: None,
             reasoning_effort: None,
         }
     }
@@ -1168,6 +1228,97 @@ mod tests {
         assert!(sys.contains("Custom prompt for the dogfood week"));
         // Bundled-prompt language must NOT leak in.
         assert!(!sys.contains("Field semantics"));
+    }
+
+    async fn user_message_sent(cfg: OpenAICompatibleConfig, content: &str) -> String {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(chat_response_with_tags(json!({
+                    "people": [], "action_items": [], "topics": [],
+                    "dates_mentioned": [], "kind": null
+                }))),
+            )
+            .mount(&server)
+            .await;
+        let mut cfg = cfg;
+        cfg.endpoint = format!("{}/v1", server.uri());
+        let t = OpenAICompatibleTagger::new(cfg).unwrap();
+        let _ = t.tag(content, None).await;
+        let received = server.received_requests().await.unwrap();
+        let body: serde_json::Value =
+            serde_json::from_slice(&received.last().expect("one request").body).unwrap();
+        body["messages"][1]["content"].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn bundled_user_template_sends_the_thought_unchanged() {
+        // v16 contract: the user turn is the thought's content and nothing else.
+        let cfg = config_for("http://unused/v1".to_string(), None);
+        let sent = user_message_sent(cfg, "A thought about {braces} and {{thought}}.").await;
+        assert_eq!(sent, "A thought about {braces} and {{thought}}.");
+    }
+
+    #[tokio::test]
+    async fn custom_user_template_wraps_the_thought() {
+        let mut cfg = config_for("http://unused/v1".to_string(), None);
+        cfg.user_template = Some("Tag this:\n<thought>\n{{thought}}\n</thought>".to_string());
+        cfg.model_version = BUNDLED_TAGGER_VERSION + 1;
+        let sent = user_message_sent(cfg, "Ship it on Friday.").await;
+        assert_eq!(sent, "Tag this:\n<thought>\nShip it on Friday.\n</thought>");
+    }
+
+    #[test]
+    fn user_template_needs_exactly_one_placeholder() {
+        for bad in ["no placeholder here", "{{thought}} twice {{thought}}"] {
+            let mut cfg = config_for("http://127.0.0.1:1/v1".to_string(), None);
+            cfg.user_template = Some(bad.to_string());
+            cfg.model_version = BUNDLED_TAGGER_VERSION + 1;
+            let err = OpenAICompatibleTagger::new(cfg).unwrap_err();
+            assert!(matches!(err, TaggerError::Misconfigured(_)), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn custom_user_template_with_bundled_version_is_misconfigured() {
+        let mut cfg = config_for("http://127.0.0.1:1/v1".to_string(), None);
+        cfg.user_template = Some("<thought>{{thought}}</thought>".to_string());
+        cfg.model_version = BUNDLED_TAGGER_VERSION;
+        let err = OpenAICompatibleTagger::new(cfg).unwrap_err();
+        assert!(matches!(err, TaggerError::Misconfigured(_)));
+    }
+
+    #[test]
+    fn prompt_sha_identifies_system_prompt_and_template() {
+        let bundled =
+            OpenAICompatibleTagger::new(config_for("http://127.0.0.1:1/v1".to_string(), None))
+                .unwrap();
+        let sha = bundled
+            .prompt_sha()
+            .expect("openai-compatible taggers own a prompt");
+        assert_eq!(sha.len(), 12);
+        assert!(sha.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(
+            sha,
+            prompt_sha_of(BUNDLED_TAGGER_PROMPT, BUNDLED_USER_TEMPLATE)
+        );
+
+        // Same inputs, same hash; a change to either part changes it.
+        assert_eq!(
+            prompt_sha_of("s", "{{thought}}"),
+            prompt_sha_of("s", "{{thought}}")
+        );
+        assert_ne!(
+            prompt_sha_of("s", "{{thought}}"),
+            prompt_sha_of("s2", "{{thought}}")
+        );
+        assert_ne!(
+            prompt_sha_of("s", "{{thought}}"),
+            prompt_sha_of("s", "<t>{{thought}}</t>")
+        );
+        // The separator keeps the boundary between the parts significant.
+        assert_ne!(prompt_sha_of("ab", "c"), prompt_sha_of("a", "bc"));
     }
 
     /// v4 prompt content pin: the tagger prompt must mention field semantics,
@@ -1706,6 +1857,7 @@ mod tests {
             timeout: Duration::from_secs(180),
             temperature: 0.2,
             system_prompt: None,
+            user_template: None,
             reasoning_effort: None,
         };
         OpenAICompatibleTagger::new(cfg).expect("OpenAICompatibleTagger::new should succeed")
@@ -1791,6 +1943,7 @@ mod tests {
             timeout: Duration::from_secs(180),
             temperature: 0.2,
             system_prompt: None,
+            user_template: None,
             reasoning_effort: None,
         };
         let t =

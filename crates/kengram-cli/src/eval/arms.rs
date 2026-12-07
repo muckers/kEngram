@@ -56,6 +56,10 @@ pub(crate) struct ArmSpec {
     /// prompt under the bundled version number).
     #[serde(default)]
     pub system_prompt_file: Option<PathBuf>,
+    /// Optional user-message template override (`{{thought}}` exactly once).
+    /// Like `system_prompt_file`, requires a non-bundled `model_version`.
+    #[serde(default)]
+    pub user_template_file: Option<PathBuf>,
     #[serde(default)]
     pub model_version: Option<i32>,
     /// Optional `reasoning_effort` sent with each call (e.g. `"low"` for a
@@ -74,6 +78,10 @@ pub(crate) struct BuiltArm {
     pub model_version: i32,
     /// `"bundled"` or `"file:<path>"`.
     pub prompt: String,
+    /// `"bundled"` or `"file:<path>"` for the user-message template.
+    pub user_template: String,
+    /// Short hash of system prompt + user template (`None` for sidecars).
+    pub prompt_sha: Option<String>,
     pub tagger: Arc<dyn Tagger>,
 }
 
@@ -148,6 +156,21 @@ pub(crate) fn build_arm(spec: &ArmSpec) -> anyhow::Result<BuiltArm> {
                 .as_ref()
                 .map(|p| format!("file:{}", p.display()))
                 .unwrap_or_else(|| "bundled".to_string());
+            let user_template = match &spec.user_template_file {
+                None => None,
+                Some(p) => Some(std::fs::read_to_string(p).with_context(|| {
+                    format!(
+                        "arm {:?}: reading user_template_file {}",
+                        spec.name,
+                        p.display()
+                    )
+                })?),
+            };
+            let user_template_label = spec
+                .user_template_file
+                .as_ref()
+                .map(|p| format!("file:{}", p.display()))
+                .unwrap_or_else(|| "bundled".to_string());
             let model_name = spec
                 .model_name
                 .clone()
@@ -162,10 +185,12 @@ pub(crate) fn build_arm(spec: &ArmSpec) -> anyhow::Result<BuiltArm> {
                 timeout,
                 temperature: spec.temperature.unwrap_or(DEFAULT_TEMPERATURE),
                 system_prompt,
+                user_template,
                 reasoning_effort: spec.reasoning_effort.clone(),
             };
             let tagger = OpenAICompatibleTagger::new(config)
                 .with_context(|| format!("constructing arm {:?}", spec.name))?;
+            let prompt_sha = tagger.prompt_sha().map(str::to_string);
             Ok(BuiltArm {
                 name: spec.name.clone(),
                 provider: spec.provider.clone(),
@@ -173,6 +198,8 @@ pub(crate) fn build_arm(spec: &ArmSpec) -> anyhow::Result<BuiltArm> {
                 model_name,
                 model_version,
                 prompt: prompt_label,
+                user_template: user_template_label,
+                prompt_sha,
                 tagger: Arc::new(tagger),
             })
         }
@@ -197,6 +224,8 @@ pub(crate) fn build_arm(spec: &ArmSpec) -> anyhow::Result<BuiltArm> {
                     .unwrap_or_else(|| "sidecar".to_string()),
                 model_version,
                 prompt: "sidecar".to_string(),
+                user_template: "sidecar".to_string(),
+                prompt_sha: None,
                 tagger: Arc::new(tagger),
             })
         }
@@ -332,6 +361,7 @@ temprature = 0.0
             temperature: None,
             timeout_seconds: None,
             system_prompt_file: None,
+            user_template_file: None,
             model_version: None,
             reasoning_effort: None,
         };
@@ -354,6 +384,7 @@ temprature = 0.0
             temperature: None,
             timeout_seconds: None,
             system_prompt_file: Some(prompt),
+            user_template_file: None,
             model_version: None, // defaults to BUNDLED_TAGGER_VERSION -> must be rejected
             reasoning_effort: None,
         };

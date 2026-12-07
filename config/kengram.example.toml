@@ -72,6 +72,7 @@ timeout_seconds = 60
 temperature = 0.2
 # reasoning_effort = "low"       # sent as reasoning_effort ("none"/"low"/"medium"/"high"); omitted when unset. For reasoning models (e.g. Strata) whose default is too slow for tagging
 # system_prompt_file = "..."      # custom prompt; REQUIRES a model_version != the bundled version (else refuses to start)
+# user_template_file = "..."      # custom user turn with {{thought}} exactly once; same model_version rule
 scope_vocab_enabled = true
 scope_vocab_size = 50
 

@@ -1190,7 +1190,7 @@ mod tests {
             kind: Some(TagKind::Idea),
             ..Tags::default()
         };
-        kengram_storage::update_thought_tags(&pool, thought_id, &tags, "fake/tagger", 1)
+        kengram_storage::update_thought_tags(&pool, thought_id, &tags, "fake/tagger", 1, None)
             .await
             .unwrap();
 
@@ -1251,6 +1251,7 @@ mod tests {
             },
             "fake/tagger",
             1,
+            None,
         )
         .await
         .unwrap();
@@ -1397,7 +1398,7 @@ mod tests {
             kind: Some(TagKind::PersonNote),
             ..Tags::default()
         };
-        kengram_storage::update_thought_tags(&pool, thought_id, &tags, "fake/tagger", 1)
+        kengram_storage::update_thought_tags(&pool, thought_id, &tags, "fake/tagger", 1, None)
             .await
             .unwrap();
 

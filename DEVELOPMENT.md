@@ -329,7 +329,7 @@ cargo run --bin kengram -- tag --snapshot --rerun --since 1970-01-01T00:00:00Z  
 cargo run --bin kengram -- tag --force --scope work                  # re-tag regardless of version (e.g. after a model swap)
 ```
 
-`model_version` is **not a tunable knob** under `[tagger]` with the bundled prompt — the stamp auto-tracks `BUNDLED_TAGGER_VERSION` (currently **16**), and pinning a value there refuses to start. If your toml has an inherited `model_version` line under `[tagger]` with `provider = "openai-compatible"` and no `system_prompt_file`, delete it. The startup log reports the resolved value: look for `target_version=16`. (`model_version` IS operator-set in two narrow cases — alongside a custom `system_prompt_file`, or under `provider = "http"` for the HTTP sidecar's own schema version — see the [Configuration reference](#configuration-reference).)
+`model_version` is **not a tunable knob** under `[tagger]` with the bundled prompt — the stamp auto-tracks `BUNDLED_TAGGER_VERSION` (currently **16**), and pinning a value there refuses to start. If your toml has an inherited `model_version` line under `[tagger]` with `provider = "openai-compatible"` and no `system_prompt_file`, delete it. The startup log reports the resolved value: look for `target_version=16`. (`model_version` IS operator-set in two narrow cases — alongside a custom `system_prompt_file` or `user_template_file`, or under `provider = "http"` for the HTTP sidecar's own schema version — see the [Configuration reference](#configuration-reference).)
 
 For the procedural detail and the full v1→v16 changelog, see [Tagger version history and safe re-tag procedure](#tagger-version-history-and-safe-re-tag-procedure).
 
@@ -410,6 +410,7 @@ temperature = 0.2
 scope_vocab_enabled = true
 scope_vocab_size = 50
 # system_prompt_file = "~/.config/kengram/tagger-prompt.txt"
+# user_template_file = "~/.config/kengram/tagger-user.txt"   # must contain {{thought}} once
 
 # HTTP-sidecar backend (provider = "http"). Points kengram at any tagger
 # sidecar speaking the kengram-tagger-protocol wire shape. The reference
@@ -495,6 +496,7 @@ The tagger is the per-thought metadata sidecar. Empty `provider` is the silent-d
 | `temperature` | `0.2` | Generation temperature. Lower = more deterministic. 0 makes some backends loop. LLM provider only. |
 | `reasoning_effort` | unset | Sent as the request's `reasoning_effort` (`"none"`, `"low"`, `"medium"`, `"high"`); omitted when unset, so backends that don't know it see no change. Set it for reasoning-model backends whose own default is too slow for tagging (Strata defaults to `high`; use `"low"`). Env: `KENGRAM_TAGGER__REASONING_EFFORT`. LLM provider only. |
 | `system_prompt_file` | `None` | Path to a file containing a custom system prompt. `None` = use `BUNDLED_TAGGER_PROMPT`. As of v14, a custom prompt MUST be paired with a `model_version` distinct from the bundled version — the tagger refuses to start if a custom prompt carries the bundled version number, so custom-prompt tags can't be mislabeled as bundled output. LLM provider only. |
+| `user_template_file` | `None` | Path to a file holding the user-turn template: the text sent as the user message, with `{{thought}}` exactly once where the thought's content goes (the tagger refuses to start otherwise). `None` = `BUNDLED_USER_TEMPLATE`, which is the bare thought. Counts as a custom prompt for the `model_version` rule, like `system_prompt_file`. LLM provider only. |
 | `scope_vocab_enabled` | `true` | Inject the top topic + entity terms from the thought's scope into the tagger prompt as a controlled-vocabulary hint. Encourages consistent term reuse across captures. LLM provider only. |
 | `scope_vocab_size` | `50` | Top-N established terms (each for topics and entities) fed to the tagger. Larger = more vocabulary stability; smaller = faster emergence of new terms. LLM provider only. |
 
@@ -562,13 +564,13 @@ After bumping the tagger version (or the bundled default rolls forward and you w
    ```bash
    cargo run --bin kengram -- tag --snapshot --rerun --since 1970-01-01T00:00:00Z
    ```
-   The drainer walks rows where `tags_extractor_version < target_version`. Bound it tighter if you only want a recent window — `--since 2026-04-01T00:00:00Z` or `--scope-prefix kengram.`. If a pass produces worse tags, recover the affected rows by hand from the snapshot JSON (psql).
+   The drainer walks rows where `tags_extractor_version < target_version`, plus rows whose `tags_extractor_prompt_sha` is set and differs from the current prompt's hash (the startup log prints it as `prompt_sha=…`, and `kengram tag starting` as `target_prompt_sha`). The hash covers the system prompt and the user template, so editing a prompt file makes earlier rows stale even if `model_version` was not bumped. Rows tagged before migration 0013 have no hash and are only selected by the version rule or `--force`. Bound it tighter if you only want a recent window — `--since 2026-04-01T00:00:00Z` or `--scope-prefix kengram.`. If a pass produces worse tags, recover the affected rows by hand from the snapshot JSON (psql).
 
    **Cross-backend / model-swap retag note.** If you're switching providers or models (e.g. flipping from `openai-compatible` to `http`, or to a stronger model) without bumping the prompt version, the version comparison no longer marks the old rows as "stale" — a row stamped `tags_extractor_version = 13` isn't lower than the new backend's `model_version`, so `--rerun` skips it. Use `--force` to re-tag every matching thought regardless of version, bounded by `--scope` / `--scope-prefix` / `--since` / `--limit`: `kengram tag --force --since 1970-01-01T00:00:00Z` for the whole corpus. The refreshed `tags_extractor_model` records which backend did the re-tag.
 
 3. **Monitor the worker logs for failures.** The `kengram tag complete` line reports `n_candidates`, `tagged`, `failed`. Non-zero `failed` exits non-zero so cron / scripts can detect partial failures; per-row errors are logged at WARN with the `thought_id`.
 
-4. **Spot-check.** psql is fine for this; there's no dedicated CLI:
+4. **Spot-check.** `kengram stats` lists live tagged thoughts by model, version and prompt hash under "Tagged by", so a finished full retag shows a single group. For individual rows, psql is fine:
    ```sql
    SELECT id, tags_extractor_version, tags_extractor_model
    FROM thoughts

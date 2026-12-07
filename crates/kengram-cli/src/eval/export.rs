@@ -69,6 +69,7 @@ async fn gather_export_data(
     let thoughts = kengram_storage::find_untagged_or_stale_thoughts(
         pool,
         0,
+        None,
         false,
         true,
         scope,
@@ -267,7 +268,7 @@ mod tests {
         .unwrap();
         assert!(is_new);
         if let Some(tags) = tags {
-            kengram_storage::update_thought_tags(pool, inserted.id, tags, "test/model", 16)
+            kengram_storage::update_thought_tags(pool, inserted.id, tags, "test/model", 16, None)
                 .await
                 .unwrap();
         }
@@ -293,7 +294,7 @@ mod tests {
         seed_thought(&pool, "demo.b", "Untagged capture.", None).await;
 
         let before = kengram_storage::find_untagged_or_stale_thoughts(
-            &pool, 0, false, true, None, None, None, 100,
+            &pool, 0, None, false, true, None, None, None, 100,
         )
         .await
         .unwrap();
@@ -340,7 +341,7 @@ mod tests {
 
         // Read-only behavioral check: the same walk returns identical rows.
         let after = kengram_storage::find_untagged_or_stale_thoughts(
-            &pool, 0, false, true, None, None, None, 100,
+            &pool, 0, None, false, true, None, None, None, 100,
         )
         .await
         .unwrap();

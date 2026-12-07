@@ -309,6 +309,7 @@ async fn process_tag_job(
                 &output.tags,
                 tagger.model_id(),
                 tagger.version(),
+                tagger.prompt_sha(),
             )
             .await
             {
@@ -705,6 +706,7 @@ mod tests {
             },
             "fake/tagger",
             2,
+            None,
         )
         .await
         .unwrap();
@@ -741,6 +743,7 @@ mod tests {
             },
             "fake/tagger",
             2,
+            None,
         )
         .await
         .unwrap();
