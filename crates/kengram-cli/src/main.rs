@@ -345,10 +345,21 @@ fn build_tagger(c: &TaggerConfig) -> anyhow::Result<ResolvedTagger> {
             })?),
             None => None,
         };
+    let user_template =
+        match c.user_template_file.as_ref() {
+            Some(path) => Some(std::fs::read_to_string(path).with_context(|| {
+                format!("reading tagger user_template_file at {}", path.display())
+            })?),
+            None => None,
+        };
     tracing::info!(
         provider = %c.provider,
         endpoint = %c.endpoint,
         system_prompt = %match c.system_prompt_file.as_ref() {
+            Some(p) => format!("file:{}", p.display()),
+            None => "bundled".to_string(),
+        },
+        user_template = %match c.user_template_file.as_ref() {
             Some(p) => format!("file:{}", p.display()),
             None => "bundled".to_string(),
         },
@@ -383,9 +394,14 @@ fn build_tagger(c: &TaggerConfig) -> anyhow::Result<ResolvedTagger> {
                 timeout: Duration::from_secs(c.timeout_seconds),
                 temperature: c.temperature,
                 system_prompt,
+                user_template,
                 reasoning_effort: c.reasoning_effort.clone(),
             })
             .with_context(|| format!("constructing tagger for endpoint {}", c.endpoint))?;
+            tracing::info!(
+                prompt_sha = tagger.prompt_sha().unwrap_or("-"),
+                "tagger: prompt hash (stamped into tags_extractor_prompt_sha)",
+            );
             Ok(ResolvedTagger {
                 tagger: Some(Arc::new(tagger)),
                 model_id: Some(c.model_id.clone()),
@@ -805,6 +821,7 @@ fn snapshot_rows_to_json(rows: &[kengram_storage::TagSnapshotRow]) -> Vec<serde_
                 "tags": r.tags,
                 "tags_extractor_model": r.tags_extractor_model,
                 "tags_extractor_version": r.tags_extractor_version,
+                "tags_extractor_prompt_sha": r.tags_extractor_prompt_sha,
             })
         })
         .collect()
@@ -899,6 +916,7 @@ async fn run_tag(
         force,
         since = ?parsed_since,
         target_version = tagger_version,
+        target_prompt_sha = ?tagger.prompt_sha(),
         scope_vocab_limit = ?scope_vocab_limit,
         "kengram tag starting",
     );
@@ -906,6 +924,7 @@ async fn run_tag(
     let candidates = kengram_storage::find_untagged_or_stale_thoughts(
         &pool,
         tagger_version,
+        tagger.prompt_sha(),
         rerun,
         force,
         scope_filter.as_deref(),
@@ -970,6 +989,7 @@ async fn run_tag(
                     &output.tags,
                     &model_id,
                     tagger_version,
+                    tagger.prompt_sha(),
                 )
                 .await
                 {
@@ -1354,6 +1374,18 @@ async fn run_stats(
             })
             .collect();
         println!("  Embeddings:  {}", parts.join("; "));
+    }
+    if !stats.tagger_provenance.is_empty() {
+        println!("  Tagged by:");
+        for p in &stats.tagger_provenance {
+            println!(
+                "    {:>5}  {} v{} prompt {}",
+                p.count,
+                p.model_id.as_deref().unwrap_or("?"),
+                p.version.map_or_else(|| "?".to_string(), |v| v.to_string()),
+                p.prompt_sha.as_deref().unwrap_or("(none recorded)")
+            );
+        }
     }
     println!(
         "  Links:       {} live, {} soft-deleted",
@@ -1939,12 +1971,14 @@ mod tag_tests {
                 tags: serde_json::json!({"people": ["Ron"], "kind": "observation"}),
                 tags_extractor_model: Some("ollama/test".to_string()),
                 tags_extractor_version: Some(13),
+                tags_extractor_prompt_sha: Some("abc123def456".to_string()),
             },
             TagSnapshotRow {
                 thought_id: ThoughtId::new(),
                 tags: serde_json::json!({}),
                 tags_extractor_model: None,
                 tags_extractor_version: None,
+                tags_extractor_prompt_sha: None,
             },
         ];
 
@@ -1959,6 +1993,7 @@ mod tag_tests {
         assert_eq!(json[0]["tags"]["people"][0], "Ron");
         assert_eq!(json[0]["tags_extractor_model"], "ollama/test");
         assert_eq!(json[0]["tags_extractor_version"], 13);
+        assert_eq!(json[0]["tags_extractor_prompt_sha"], "abc123def456");
         // Untagged row → null provenance.
         assert!(json[1]["tags_extractor_model"].is_null());
         assert!(json[1]["tags_extractor_version"].is_null());

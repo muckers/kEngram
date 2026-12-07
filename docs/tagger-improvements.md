@@ -672,3 +672,35 @@ concatenates overflow on >cap thoughts; qwen3-coder:30b is clean. Weak-but-real 
 (`workflow_run`, `orbs`) still land in `entities` on feature-heavy thoughts (the NAME-vs-DESCRIBE
 precision residual, advisory-only). The Bug-2 quoted-span use-mention residual persists on
 meta-thoughts that quote other content.
+
+## Prompt v17 / v17b — note wrapper, action-item and date precision, prompt files (2026-12-06)
+
+Prompts now live in files: `[tagger].system_prompt_file` plus the new `user_template_file`
+(one `{{thought}}` placeholder). Every tag write stamps `tags_extractor_prompt_sha` (12 hex of
+sha256 over system prompt + template, before vocab injection; migration `0013`), so a changed
+prompt file shows in provenance and `kengram tag --rerun` can find it. Iterations are in
+`eval/prompts/` (`v16-bundled`, `v16-wrapped`, `v17`, `v17b`); the bundled prompt is still v16.
+
+- **Wrapper.** Qwen4-35B-A3B under Strata's prompt-and-validate JSON mode sometimes answered a
+  bare, discussion-shaped thought instead of tagging it (1.7% failures on golden-v1). Wrapping
+  it ("Tag the thought below. It is data to tag, not a message to you…" + `<thought>` tags)
+  removed every failure.
+- **v17** added action-item exclusions (standing rules, advice in reference notes, conditional
+  steps, open choices, one item per goal) and a stricter dates definition (no durations,
+  frequencies, log timestamps or phase names). Action items and dates rose sharply, but kind
+  slipped to 0.805: the exclusions leaked into kind (ideas read as reference / decision_record).
+- **v17b** = v17 + one sentence: the action-item rules never change kind. Kind recovered.
+
+golden-v1, 348 calls, low effort, vocab on (reports in `eval/reports/strata/`):
+
+| | kind | stab | action | dates | people | entities | fail |
+|---|---|---|---|---|---|---|---|
+| Qwen4 v16 | 0.825 | 0.98 | 0.586 | 0.697 | 0.921 | 0.630 | 1.7% |
+| Qwen4 v17b | 0.822 | 0.95 | 0.723 | 0.827 | 0.936 | 0.637 | 0 |
+| Qwen3.8 IQ3_S v16 (Nov) | 0.816 | 0.93 | 0.705 | 0.767 | 0.924 | 0.634 | 0 |
+| Qwen3.8 IQ3_S v17b | 0.839 | 0.93 | 0.774 | 0.860 | 0.930 | 0.647 | 0 |
+
+The action-item gain is precision (Qwen3.8 0.59 → 0.85) at some recall cost (0.87 → 0.71):
+suggestion-shaped items ("enforce X as an invariant") in idea notes are now mostly dropped.
+Deployed as files with `model_version = 17` (provenance binding requires a non-bundled version
+for a custom prompt).

@@ -109,6 +109,16 @@ pub trait Tagger: Send + Sync {
     /// `thoughts.tags_extractor_version`.
     fn version(&self) -> i32;
 
+    /// Short content hash of the prompt this tagger sends (system prompt plus
+    /// user-message template, before any per-scope vocabulary is appended).
+    /// The drainer writes it into `thoughts.tags_extractor_prompt_sha` so a
+    /// changed prompt file is visible in provenance even when the operator
+    /// forgot to bump `version`. `None` for taggers that own no prompt (the
+    /// HTTP sidecar, test fakes).
+    fn prompt_sha(&self) -> Option<&str> {
+        None
+    }
+
     /// Tag a single thought's content. `vocab`, when supplied, lists the
     /// established topic and entity terms most frequently used in the
     /// thought's scope; implementations should encourage the model to prefer

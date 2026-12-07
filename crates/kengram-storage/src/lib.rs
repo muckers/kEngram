@@ -242,7 +242,7 @@ pub async fn fetch_thought(pool: &PgPool, id: ThoughtId) -> Result<Option<Though
         r#"
         SELECT id, scope, content, source, created_at, metadata,
                content_fingerprint, tags,
-               tags_extractor_model, tags_extractor_version, tags_extracted_at
+               tags_extractor_model, tags_extractor_version, tags_extractor_prompt_sha, tags_extracted_at
         FROM thoughts
         WHERE id = $1
         "#,
@@ -266,6 +266,7 @@ pub async fn fetch_thought(pool: &PgPool, id: ThoughtId) -> Result<Option<Though
         tags: tags_from_value(r.tags)?,
         tags_extractor_model: r.tags_extractor_model,
         tags_extractor_version: r.tags_extractor_version,
+        tags_extractor_prompt_sha: r.tags_extractor_prompt_sha,
         tags_extracted_at: r.tags_extracted_at,
     }))
 }
@@ -322,7 +323,7 @@ pub async fn fetch_thought_with_provenance(
         r#"
         SELECT t.id, t.scope, t.content, t.source, t.created_at, t.metadata,
                t.content_fingerprint, t.tags,
-               t.tags_extractor_model, t.tags_extractor_version, t.tags_extracted_at,
+               t.tags_extractor_model, t.tags_extractor_version, t.tags_extractor_prompt_sha, t.tags_extracted_at,
                t.retracted_at, t.retracted_reason,
                e.created_at AS "embedded_at?",
                sc.changed_at AS "rescoped_at?", sc.old_scope AS "previous_scope?"
@@ -361,6 +362,7 @@ pub async fn fetch_thought_with_provenance(
         tags: tags_from_value(r.tags)?,
         tags_extractor_model: r.tags_extractor_model,
         tags_extractor_version: r.tags_extractor_version,
+        tags_extractor_prompt_sha: r.tags_extractor_prompt_sha,
         tags_extracted_at: r.tags_extracted_at,
     };
 
@@ -392,7 +394,7 @@ pub async fn recent_thoughts(
         r#"
         SELECT id, scope, content, source, created_at, metadata,
                content_fingerprint, tags,
-               tags_extractor_model, tags_extractor_version, tags_extracted_at
+               tags_extractor_model, tags_extractor_version, tags_extractor_prompt_sha, tags_extracted_at
         FROM thoughts
         WHERE ($1::text IS NULL OR scope = $1)
           AND ($2::text IS NULL OR scope LIKE $2 || '%')
@@ -420,6 +422,7 @@ pub async fn recent_thoughts(
                 tags: tags_from_value(r.tags)?,
                 tags_extractor_model: r.tags_extractor_model,
                 tags_extractor_version: r.tags_extractor_version,
+                tags_extractor_prompt_sha: r.tags_extractor_prompt_sha,
                 tags_extracted_at: r.tags_extracted_at,
             })
         })
@@ -493,7 +496,7 @@ pub async fn search_trigram(
         r#"
         SELECT id, scope, content, source, created_at, metadata,
                content_fingerprint, tags,
-               tags_extractor_model, tags_extractor_version, tags_extracted_at,
+               tags_extractor_model, tags_extractor_version, tags_extractor_prompt_sha, tags_extracted_at,
                similarity(content, $1) AS "sim!: f32"
         FROM thoughts
         WHERE similarity(content, $1) > 0.1
@@ -524,6 +527,7 @@ pub async fn search_trigram(
                 tags: tags_from_value(r.tags)?,
                 tags_extractor_model: r.tags_extractor_model,
                 tags_extractor_version: r.tags_extractor_version,
+                tags_extractor_prompt_sha: r.tags_extractor_prompt_sha,
                 tags_extracted_at: r.tags_extracted_at,
             };
             Ok(Hit::from_trigram_leg(thought, r.sim))
@@ -543,7 +547,7 @@ pub async fn find_unembedded_thoughts(
         r#"
         SELECT t.id, t.scope, t.content, t.source, t.created_at, t.metadata,
                t.content_fingerprint, t.tags,
-               t.tags_extractor_model, t.tags_extractor_version, t.tags_extracted_at
+               t.tags_extractor_model, t.tags_extractor_version, t.tags_extractor_prompt_sha, t.tags_extracted_at
         FROM thoughts t
         LEFT JOIN embeddings e
             ON e.target_kind = 'thought'
@@ -575,6 +579,7 @@ pub async fn find_unembedded_thoughts(
                 tags: tags_from_value(r.tags)?,
                 tags_extractor_model: r.tags_extractor_model,
                 tags_extractor_version: r.tags_extractor_version,
+                tags_extractor_prompt_sha: r.tags_extractor_prompt_sha,
                 tags_extracted_at: r.tags_extracted_at,
             })
         })
@@ -729,6 +734,7 @@ pub struct ThoughtTags {
     pub tags: Tags,
     pub tagger_model_id: Option<String>,
     pub tagger_version: Option<i32>,
+    pub tagger_prompt_sha: Option<String>,
     pub tagged_at: Option<OffsetDateTime>,
 }
 
@@ -750,6 +756,7 @@ pub async fn update_thought_tags(
     tags: &Tags,
     tagger_model_id: &str,
     tagger_version: i32,
+    tagger_prompt_sha: Option<&str>,
 ) -> Result<(), StorageError> {
     let tags_value = serde_json::to_value(tags)?;
     sqlx::query!(
@@ -758,6 +765,7 @@ pub async fn update_thought_tags(
         SET tags = $2,
             tags_extractor_model = $3,
             tags_extractor_version = $4,
+            tags_extractor_prompt_sha = $5,
             tags_extracted_at = NOW()
         WHERE id = $1
         "#,
@@ -765,6 +773,7 @@ pub async fn update_thought_tags(
         tags_value,
         tagger_model_id,
         tagger_version,
+        tagger_prompt_sha,
     )
     .execute(pool)
     .await?;
@@ -781,6 +790,7 @@ pub struct TagSnapshotRow {
     pub tags: serde_json::Value,
     pub tags_extractor_model: Option<String>,
     pub tags_extractor_version: Option<i32>,
+    pub tags_extractor_prompt_sha: Option<String>,
 }
 
 /// Snapshot the current tags + provenance for every non-retracted thought.
@@ -793,7 +803,7 @@ pub async fn snapshot_nonretracted_tags(
 ) -> Result<Vec<TagSnapshotRow>, StorageError> {
     let rows = sqlx::query!(
         r#"
-        SELECT id, tags, tags_extractor_model, tags_extractor_version
+        SELECT id, tags, tags_extractor_model, tags_extractor_version, tags_extractor_prompt_sha
         FROM thoughts
         WHERE retracted_at IS NULL
         ORDER BY created_at
@@ -808,6 +818,7 @@ pub async fn snapshot_nonretracted_tags(
             tags: r.tags,
             tags_extractor_model: r.tags_extractor_model,
             tags_extractor_version: r.tags_extractor_version,
+            tags_extractor_prompt_sha: r.tags_extractor_prompt_sha,
         })
         .collect())
 }
@@ -845,7 +856,7 @@ pub async fn fetch_thought_tags(
 ) -> Result<Option<ThoughtTags>, StorageError> {
     let row = sqlx::query!(
         r#"
-        SELECT tags, tags_extractor_model, tags_extractor_version, tags_extracted_at
+        SELECT tags, tags_extractor_model, tags_extractor_version, tags_extractor_prompt_sha, tags_extracted_at
         FROM thoughts
         WHERE id = $1
         "#,
@@ -860,6 +871,7 @@ pub async fn fetch_thought_tags(
         tags: tags_from_value(r.tags)?,
         tagger_model_id: r.tags_extractor_model,
         tagger_version: r.tags_extractor_version,
+        tagger_prompt_sha: r.tags_extractor_prompt_sha,
         tagged_at: r.tags_extracted_at,
     }))
 }
@@ -921,8 +933,10 @@ pub async fn increment_tag_job_attempts(
 }
 
 /// Walk thoughts that need tagging — either never-tagged (`tags_extractor_version
-/// IS NULL`) or stale (`tags_extractor_version < target_tagger_version`, only
-/// when `rerun = true`). When `force = true`, every matching thought is walked
+/// IS NULL`) or stale (only when `rerun = true`): `tags_extractor_version <
+/// target_tagger_version`, or tagged under a different prompt than
+/// `target_prompt_sha` (a row with a NULL hash — written before migration 0013
+/// or by a prompt-less tagger — is never stale on the hash alone). When `force = true`, every matching thought is walked
 /// regardless of version (the scope / scope_prefix / since / limit filters still
 /// apply). Oldest first. Used by `kengram tag [--rerun] [--force]`.
 // Selection filters are independent knobs the CLI passes straight through;
@@ -931,6 +945,7 @@ pub async fn increment_tag_job_attempts(
 pub async fn find_untagged_or_stale_thoughts(
     pool: &PgPool,
     target_tagger_version: i32,
+    target_prompt_sha: Option<&str>,
     rerun: bool,
     force: bool,
     scope: Option<&str>,
@@ -942,7 +957,7 @@ pub async fn find_untagged_or_stale_thoughts(
         r#"
         SELECT id, scope, content, source, created_at, metadata,
                content_fingerprint, tags,
-               tags_extractor_model, tags_extractor_version, tags_extracted_at
+               tags_extractor_model, tags_extractor_version, tags_extractor_prompt_sha, tags_extracted_at
         FROM thoughts
         WHERE retracted_at IS NULL
           AND ($1::text IS NULL OR scope = $1)
@@ -952,6 +967,10 @@ pub async fn find_untagged_or_stale_thoughts(
               $7::boolean
               OR tags_extractor_version IS NULL
               OR ($4::boolean AND tags_extractor_version < $5)
+              OR ($4::boolean
+                  AND $8::text IS NOT NULL
+                  AND tags_extractor_prompt_sha IS NOT NULL
+                  AND tags_extractor_prompt_sha <> $8)
           )
         ORDER BY created_at ASC
         LIMIT $6
@@ -963,6 +982,7 @@ pub async fn find_untagged_or_stale_thoughts(
         target_tagger_version,
         limit,
         force,
+        target_prompt_sha,
     )
     .fetch_all(pool)
     .await?;
@@ -980,6 +1000,7 @@ pub async fn find_untagged_or_stale_thoughts(
                 tags: tags_from_value(r.tags)?,
                 tags_extractor_model: r.tags_extractor_model,
                 tags_extractor_version: r.tags_extractor_version,
+                tags_extractor_prompt_sha: r.tags_extractor_prompt_sha,
                 tags_extracted_at: r.tags_extracted_at,
             })
         })
@@ -1862,7 +1883,7 @@ pub async fn search_vector_knn(
         r#"
         SELECT t.id, t.scope, t.content, t.source, t.created_at, t.metadata,
                t.content_fingerprint, t.tags,
-               t.tags_extractor_model, t.tags_extractor_version, t.tags_extracted_at,
+               t.tags_extractor_model, t.tags_extractor_version, t.tags_extractor_prompt_sha, t.tags_extracted_at,
                (e.vector <=> $1) AS distance
         FROM thoughts t
         JOIN embeddings e ON e.target_kind = 'thought' AND e.target_id = t.id
@@ -1896,6 +1917,7 @@ pub async fn search_vector_knn(
                 tags: tags_from_value(r.tags)?,
                 tags_extractor_model: r.tags_extractor_model,
                 tags_extractor_version: r.tags_extractor_version,
+                tags_extractor_prompt_sha: r.tags_extractor_prompt_sha,
                 tags_extracted_at: r.tags_extracted_at,
             };
             Ok(Hit::from_vector_leg(thought, score))
@@ -1915,6 +1937,7 @@ struct VectorSearchRow {
     tags: serde_json::Value,
     tags_extractor_model: Option<String>,
     tags_extractor_version: Option<i32>,
+    tags_extractor_prompt_sha: Option<String>,
     tags_extracted_at: Option<OffsetDateTime>,
     distance: f64,
 }
@@ -1931,11 +1954,22 @@ struct VectorSearchRow {
 pub struct CorpusStats {
     pub thoughts: ThoughtStats,
     pub embeddings: Vec<EmbeddingModelCount>,
+    /// Live tagged thoughts grouped by tag provenance (model, version,
+    /// prompt hash), largest group first.
+    pub tagger_provenance: Vec<TaggerProvenanceCount>,
     pub links: LinkStats,
     pub queues: QueueStats,
     pub scopes: Vec<ScopeSummary>,
     pub storage: Vec<TableSize>,
     pub database_total_bytes: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct TaggerProvenanceCount {
+    pub model_id: Option<String>,
+    pub version: Option<i32>,
+    pub prompt_sha: Option<String>,
+    pub count: i64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -2033,6 +2067,32 @@ pub async fn corpus_stats(
         tags_bytes_total: t_row.tags_bytes_total,
         metadata_bytes_total: t_row.metadata_bytes_total,
     };
+
+    // 1b. Tag provenance: which tagger (model, prompt version, prompt hash)
+    // wrote the live corpus's tags. Untagged rows are counted above.
+    let tagger_provenance = sqlx::query!(
+        r#"
+        SELECT
+            tags_extractor_model,
+            tags_extractor_version,
+            tags_extractor_prompt_sha,
+            COUNT(*) AS "count!"
+        FROM thoughts
+        WHERE retracted_at IS NULL AND tags_extractor_version IS NOT NULL
+        GROUP BY tags_extractor_model, tags_extractor_version, tags_extractor_prompt_sha
+        ORDER BY COUNT(*) DESC, tags_extractor_model, tags_extractor_version
+        "#,
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|r| TaggerProvenanceCount {
+        model_id: r.tags_extractor_model,
+        version: r.tags_extractor_version,
+        prompt_sha: r.tags_extractor_prompt_sha,
+        count: r.count,
+    })
+    .collect();
 
     // 2. Embeddings by model. Vector dims are constant within a model id;
     // sample one row per group to recover the dimension.
@@ -2171,6 +2231,7 @@ pub async fn corpus_stats(
     Ok(CorpusStats {
         thoughts,
         embeddings,
+        tagger_provenance,
         links,
         queues,
         scopes,
@@ -2227,7 +2288,7 @@ mod tests {
             kind: Some(TagKind::Observation),
             ..Default::default()
         };
-        update_thought_tags(&pool, tagged.id, &tags, "ollama/test", 13)
+        update_thought_tags(&pool, tagged.id, &tags, "ollama/test", 13, None)
             .await
             .unwrap();
 
@@ -2725,7 +2786,7 @@ mod tests {
             dates_mentioned: vec!["Thursday".into()],
             kind: Some(TagKind::Task),
         };
-        update_thought_tags(&pool, id, &tags, "vllm/qwen3-coder:30b", 1)
+        update_thought_tags(&pool, id, &tags, "vllm/qwen3-coder:30b", 1, None)
             .await
             .unwrap();
 
@@ -2794,13 +2855,13 @@ mod tests {
     async fn find_untagged_or_stale_thoughts_returns_only_null_when_rerun_false(pool: PgPool) {
         let untagged = insert_test_thought(&pool, "untagged", "global").await;
         let already_tagged = insert_test_thought(&pool, "already tagged", "global").await;
-        update_thought_tags(&pool, already_tagged, &Tags::default(), "v1-model", 1)
+        update_thought_tags(&pool, already_tagged, &Tags::default(), "v1-model", 1, None)
             .await
             .unwrap();
 
         let walk = find_untagged_or_stale_thoughts(
-            &pool, /*target_version*/ 1, /*rerun*/ false, /*force*/ false, None,
-            None, None, 100,
+            &pool, /*target_version*/ 1, None, /*rerun*/ false, /*force*/ false,
+            None, None, None, 100,
         )
         .await
         .unwrap();
@@ -2813,18 +2874,19 @@ mod tests {
     async fn find_untagged_or_stale_thoughts_returns_stale_when_rerun_true(pool: PgPool) {
         let untagged = insert_test_thought(&pool, "untagged", "global").await;
         let stale_v1 = insert_test_thought(&pool, "stale at v1", "global").await;
-        update_thought_tags(&pool, stale_v1, &Tags::default(), "v1-model", 1)
+        update_thought_tags(&pool, stale_v1, &Tags::default(), "v1-model", 1, None)
             .await
             .unwrap();
         let fresh_v2 = insert_test_thought(&pool, "fresh at v2", "global").await;
-        update_thought_tags(&pool, fresh_v2, &Tags::default(), "v2-model", 2)
+        update_thought_tags(&pool, fresh_v2, &Tags::default(), "v2-model", 2, None)
             .await
             .unwrap();
 
         // target_version=2, rerun=true → walks NULL and version<2.
-        let walk = find_untagged_or_stale_thoughts(&pool, 2, true, false, None, None, None, 100)
-            .await
-            .unwrap();
+        let walk =
+            find_untagged_or_stale_thoughts(&pool, 2, None, true, false, None, None, None, 100)
+                .await
+                .unwrap();
         let ids: Vec<ThoughtId> = walk.iter().map(|t| t.id).collect();
         assert!(ids.contains(&untagged));
         assert!(ids.contains(&stale_v1));
@@ -2832,22 +2894,90 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../../migrations")]
+    async fn find_untagged_or_stale_thoughts_rerun_selects_other_prompt_sha(pool: PgPool) {
+        let same = insert_test_thought(&pool, "same prompt", "global").await;
+        update_thought_tags(&pool, same, &Tags::default(), "m", 2, Some("aaaaaaaaaaaa"))
+            .await
+            .unwrap();
+        let other = insert_test_thought(&pool, "other prompt", "global").await;
+        update_thought_tags(&pool, other, &Tags::default(), "m", 2, Some("bbbbbbbbbbbb"))
+            .await
+            .unwrap();
+        let unhashed = insert_test_thought(&pool, "pre-0013 row", "global").await;
+        update_thought_tags(&pool, unhashed, &Tags::default(), "m", 2, None)
+            .await
+            .unwrap();
+
+        // The stamp is persisted and read back.
+        let t = fetch_thought_tags(&pool, other).await.unwrap().unwrap();
+        assert_eq!(t.tagger_prompt_sha.as_deref(), Some("bbbbbbbbbbbb"));
+
+        let ids = |walk: Vec<Thought>| walk.iter().map(|t| t.id).collect::<Vec<ThoughtId>>();
+
+        // rerun at the same version: only the row tagged under another prompt.
+        let walk = find_untagged_or_stale_thoughts(
+            &pool,
+            2,
+            Some("aaaaaaaaaaaa"),
+            true,
+            false,
+            None,
+            None,
+            None,
+            100,
+        )
+        .await
+        .unwrap();
+        let walked = ids(walk);
+        assert!(walked.contains(&other));
+        assert!(!walked.contains(&same));
+        assert!(
+            !walked.contains(&unhashed),
+            "a NULL hash is never stale on its own"
+        );
+
+        // Without --rerun the hash is ignored.
+        let walk = find_untagged_or_stale_thoughts(
+            &pool,
+            2,
+            Some("aaaaaaaaaaaa"),
+            false,
+            false,
+            None,
+            None,
+            None,
+            100,
+        )
+        .await
+        .unwrap();
+        assert!(ids(walk).is_empty());
+
+        // A prompt-less tagger (no target hash) never selects on the hash.
+        let walk =
+            find_untagged_or_stale_thoughts(&pool, 2, None, true, false, None, None, None, 100)
+                .await
+                .unwrap();
+        assert!(ids(walk).is_empty());
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
     async fn find_untagged_or_stale_thoughts_returns_all_when_force_true(pool: PgPool) {
         let untagged = insert_test_thought(&pool, "untagged", "global").await;
         let stale_v1 = insert_test_thought(&pool, "stale at v1", "global").await;
-        update_thought_tags(&pool, stale_v1, &Tags::default(), "v1-model", 1)
+        update_thought_tags(&pool, stale_v1, &Tags::default(), "v1-model", 1, None)
             .await
             .unwrap();
         let current_v2 = insert_test_thought(&pool, "current at v2", "global").await;
-        update_thought_tags(&pool, current_v2, &Tags::default(), "v2-model", 2)
+        update_thought_tags(&pool, current_v2, &Tags::default(), "v2-model", 2, None)
             .await
             .unwrap();
 
         // force=true (rerun=false) → every thought is walked regardless of
         // version, including the one already at the target version.
-        let walk = find_untagged_or_stale_thoughts(&pool, 2, false, true, None, None, None, 100)
-            .await
-            .unwrap();
+        let walk =
+            find_untagged_or_stale_thoughts(&pool, 2, None, false, true, None, None, None, 100)
+                .await
+                .unwrap();
         let ids: Vec<ThoughtId> = walk.iter().map(|t| t.id).collect();
         assert!(ids.contains(&untagged));
         assert!(ids.contains(&stale_v1));
@@ -2855,13 +2985,22 @@ mod tests {
 
         // force still honours the scope filter (it narrows the forced set).
         let other = insert_test_thought(&pool, "elsewhere", "other").await;
-        update_thought_tags(&pool, other, &Tags::default(), "v2-model", 2)
+        update_thought_tags(&pool, other, &Tags::default(), "v2-model", 2, None)
             .await
             .unwrap();
-        let scoped =
-            find_untagged_or_stale_thoughts(&pool, 2, false, true, Some("global"), None, None, 100)
-                .await
-                .unwrap();
+        let scoped = find_untagged_or_stale_thoughts(
+            &pool,
+            2,
+            None,
+            false,
+            true,
+            Some("global"),
+            None,
+            None,
+            100,
+        )
+        .await
+        .unwrap();
         let scoped_ids: Vec<ThoughtId> = scoped.iter().map(|t| t.id).collect();
         assert!(scoped_ids.contains(&current_v2));
         assert!(!scoped_ids.contains(&other));
@@ -2880,7 +3019,7 @@ mod tests {
     /// vocabulary aggregation behavior.
     async fn seed_tagged(pool: &PgPool, scope: &str, content: &str, tags: Tags) -> ThoughtId {
         let id = insert_test_thought(pool, content, scope).await;
-        update_thought_tags(pool, id, &tags, "test-model", 1)
+        update_thought_tags(pool, id, &tags, "test-model", 1, None)
             .await
             .unwrap();
         id
@@ -3982,9 +4121,10 @@ mod tests {
         let retracted = insert_test_thought(&pool, "retracted", "global").await;
         retract_thought(&pool, retracted, None).await.unwrap();
 
-        let walk = find_untagged_or_stale_thoughts(&pool, 1, false, false, None, None, None, 100)
-            .await
-            .unwrap();
+        let walk =
+            find_untagged_or_stale_thoughts(&pool, 1, None, false, false, None, None, None, 100)
+                .await
+                .unwrap();
         let ids: Vec<ThoughtId> = walk.iter().map(|t| t.id).collect();
         assert!(ids.contains(&active));
         assert!(!ids.contains(&retracted));

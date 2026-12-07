@@ -42,6 +42,8 @@ pub(crate) struct RunArm {
     pub model_name: String,
     pub model_version: i32,
     pub prompt: String,
+    pub user_template: String,
+    pub prompt_sha: Option<String>,
     pub vocab_on: bool,
     pub tagger: Arc<dyn Tagger>,
 }
@@ -534,6 +536,8 @@ fn aggregate_arm(
         model_name: arm.model_name.clone(),
         model_version: arm.model_version,
         prompt: arm.prompt.clone(),
+        user_template: arm.user_template.clone(),
+        prompt_sha: arm.prompt_sha.clone(),
         vocab_used: arm.vocab_on,
         aborted,
         calls: CallStats {
@@ -647,6 +651,8 @@ mod tests {
             model_name: "fake".to_string(),
             model_version: 0,
             prompt: "bundled".to_string(),
+            user_template: "bundled".to_string(),
+            prompt_sha: None,
             vocab_on,
             tagger: Arc::new(tagger),
         }
@@ -828,6 +834,8 @@ mod tests {
                 model_name: "fake".to_string(),
                 model_version: 0,
                 prompt: "bundled".to_string(),
+                user_template: "bundled".to_string(),
+                prompt_sha: None,
                 vocab_on: true,
                 tagger: Arc::new(SlowFailTagger),
             },

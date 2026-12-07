@@ -22,5 +22,6 @@ pub mod openai_compatible;
 pub use fake_tagger::{FakeBehavior, FakeTagger, FakeTaggerOutput, RecordedTag};
 pub use http_tagger::{HttpTagger, HttpTaggerConfig};
 pub use openai_compatible::{
-    BUNDLED_TAGGER_PROMPT, BUNDLED_TAGGER_VERSION, OpenAICompatibleConfig, OpenAICompatibleTagger,
+    BUNDLED_TAGGER_PROMPT, BUNDLED_TAGGER_VERSION, BUNDLED_USER_TEMPLATE, OpenAICompatibleConfig,
+    OpenAICompatibleTagger, THOUGHT_PLACEHOLDER, prompt_sha_of,
 };

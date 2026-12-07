@@ -209,6 +209,8 @@ pub(crate) async fn run_tagger_cli(args: TaggerArgs) -> anyhow::Result<()> {
                 model_name: built.model_name.clone(),
                 model_version: built.model_version,
                 prompt: built.prompt.clone(),
+                user_template: built.user_template.clone(),
+                prompt_sha: built.prompt_sha.clone(),
                 vocab_on: *vocab_on,
                 tagger: built.tagger.clone(),
             });
@@ -240,6 +242,16 @@ pub(crate) async fn run_tagger_cli(args: TaggerArgs) -> anyhow::Result<()> {
                 .collect::<Vec<_>>()
                 .join(", ")
         );
+        for a in &run_arms {
+            println!(
+                "  {}: v{} prompt={} user_template={} sha={}",
+                a.name,
+                a.model_version,
+                a.prompt,
+                a.user_template,
+                a.prompt_sha.as_deref().unwrap_or("-")
+            );
+        }
         return Ok(());
     }
 

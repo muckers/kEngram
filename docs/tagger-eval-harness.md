@@ -143,7 +143,8 @@ model_name      = "gemma4:31b-qat-ctx16k"        # required for openai-compatibl
 temperature     = 0.2                            # default 0.2 — NEVER 0 (see §8)
 timeout_seconds = 300                            # default 180
 # api_key_env   = "OPENROUTER_API_KEY"           # NAME of an env var holding the token — never the token
-# system_prompt_file = "prompts/v17.txt"         # prompt A/B; REQUIRES model_version (provenance binding)
+# system_prompt_file = "prompts/v17/system.md"   # prompt A/B; REQUIRES model_version (provenance binding)
+# user_template_file = "prompts/v17/user.txt"    # user turn, {{thought}} exactly once; same rule
 # model_version = 17
 ```
 
@@ -160,7 +161,12 @@ timeout_seconds = 300                            # default 180
 - **Prompt A/B + provenance binding:** to test a custom prompt, set `system_prompt_file` *and* an
   explicit `model_version`. The production provenance binding rejects a custom prompt under the
   bundled version number, so a prompt change must carry its own version — the harness enforces the
-  same rule (pinned by test).
+  same rule (pinned by test). `user_template_file` overrides the user turn the same way.
+- **Prompt hash:** each openai-compatible arm reports `prompt_sha`, the first 12 hex digits of
+  SHA-256 over its system prompt and user template (the per-scope vocabulary is not included).
+  `--dry-run` prints each arm's version, prompt sources and hash, so two arms that differ only by
+  a file edit are distinguishable in reports. Production stamps the same hash into
+  `thoughts.tags_extractor_prompt_sha`.
 
 ---
 

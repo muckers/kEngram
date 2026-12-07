@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT t.id, t.scope, t.content, t.source, t.created_at, t.metadata,\n               t.content_fingerprint, t.tags,\n               t.tags_extractor_model, t.tags_extractor_version, t.tags_extracted_at,\n               t.retracted_at, t.retracted_reason,\n               e.created_at AS \"embedded_at?\",\n               sc.changed_at AS \"rescoped_at?\", sc.old_scope AS \"previous_scope?\"\n        FROM thoughts t\n        LEFT JOIN embeddings e\n            ON e.target_kind = 'thought'\n           AND e.target_id = t.id\n           AND e.model_id = $2\n        LEFT JOIN LATERAL (\n            SELECT old_scope, changed_at\n            FROM scope_changes\n            WHERE thought_id = t.id\n            ORDER BY changed_at DESC\n            LIMIT 1\n        ) sc ON true\n        WHERE t.id = $1\n        ",
+  "query": "\n        SELECT t.id, t.scope, t.content, t.source, t.created_at, t.metadata,\n               t.content_fingerprint, t.tags,\n               t.tags_extractor_model, t.tags_extractor_version, t.tags_extractor_prompt_sha, t.tags_extracted_at,\n               t.retracted_at, t.retracted_reason,\n               e.created_at AS \"embedded_at?\",\n               sc.changed_at AS \"rescoped_at?\", sc.old_scope AS \"previous_scope?\"\n        FROM thoughts t\n        LEFT JOIN embeddings e\n            ON e.target_kind = 'thought'\n           AND e.target_id = t.id\n           AND e.model_id = $2\n        LEFT JOIN LATERAL (\n            SELECT old_scope, changed_at\n            FROM scope_changes\n            WHERE thought_id = t.id\n            ORDER BY changed_at DESC\n            LIMIT 1\n        ) sc ON true\n        WHERE t.id = $1\n        ",
   "describe": {
     "columns": [
       {
@@ -55,31 +55,36 @@
       },
       {
         "ordinal": 10,
+        "name": "tags_extractor_prompt_sha",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 11,
         "name": "tags_extracted_at",
         "type_info": "Timestamptz"
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "retracted_at",
         "type_info": "Timestamptz"
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "retracted_reason",
         "type_info": "Text"
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "embedded_at?",
         "type_info": "Timestamptz"
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "rescoped_at?",
         "type_info": "Timestamptz"
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "previous_scope?",
         "type_info": "Text"
       }
@@ -104,10 +109,11 @@
       true,
       true,
       true,
+      true,
       false,
       false,
       false
     ]
   },
-  "hash": "810579e7fb133788285afab46b02c3b47a45fce0c22e349c436c084912eadcc8"
+  "hash": "876d5a8765b4fdd2c7696d43d225bfab1dd1f1a54a64e30ee88bb568b7d97a9f"
 }

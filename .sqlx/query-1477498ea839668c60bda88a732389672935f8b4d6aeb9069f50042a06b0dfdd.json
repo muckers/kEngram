@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT id, scope, content, source, created_at, metadata,\n               content_fingerprint, tags,\n               tags_extractor_model, tags_extractor_version, tags_extracted_at\n        FROM thoughts\n        WHERE ($1::text IS NULL OR scope = $1)\n          AND ($2::text IS NULL OR scope LIKE $2 || '%')\n          AND retracted_at IS NULL\n        ORDER BY created_at DESC\n        LIMIT $3\n        ",
+  "query": "\n        SELECT id, scope, content, source, created_at, metadata,\n               content_fingerprint, tags,\n               tags_extractor_model, tags_extractor_version, tags_extractor_prompt_sha, tags_extracted_at\n        FROM thoughts\n        WHERE id = $1\n        ",
   "describe": {
     "columns": [
       {
@@ -55,15 +55,18 @@
       },
       {
         "ordinal": 10,
+        "name": "tags_extractor_prompt_sha",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 11,
         "name": "tags_extracted_at",
         "type_info": "Timestamptz"
       }
     ],
     "parameters": {
       "Left": [
-        "Text",
-        "Text",
-        "Int8"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -77,8 +80,9 @@
       false,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "f00847c758ba951340e60951155f1c8736c17bddb2f34320ed787410f23591c1"
+  "hash": "1477498ea839668c60bda88a732389672935f8b4d6aeb9069f50042a06b0dfdd"
 }

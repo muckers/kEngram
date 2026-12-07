@@ -182,6 +182,7 @@ mod tests {
             tags: Tags::default(),
             tags_extractor_model: None,
             tags_extractor_version: None,
+            tags_extractor_prompt_sha: None,
             tags_extracted_at: None,
         }
     }

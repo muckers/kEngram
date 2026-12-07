@@ -63,6 +63,10 @@ pub struct ArmReport {
     pub model_version: i32,
     /// `"bundled"` or `"file:<path>"` for a prompt override.
     pub prompt: String,
+    /// `"bundled"` or `"file:<path>"` for a user-template override.
+    pub user_template: String,
+    /// Short hash of system prompt + user template (absent for sidecars).
+    pub prompt_sha: Option<String>,
     pub vocab_used: bool,
     /// `Some(reason)` when the consecutive-failure guard abandoned this
     /// arm mid-run (looping or dead endpoint). Quality numbers cover only
@@ -326,6 +330,8 @@ mod tests {
                 model_name: "fake:1b".to_string(),
                 model_version: 16,
                 prompt: "bundled".to_string(),
+                user_template: "bundled".to_string(),
+                prompt_sha: None,
                 vocab_used: true,
                 aborted: None,
                 calls: CallStats {
