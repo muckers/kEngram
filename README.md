@@ -4,6 +4,12 @@ Self-hosted, MCP-native memory service for AI agents. Single Rust binary; Postgr
 
 > *kEngram* — **ken** (to know) + **-gram** (a recorded mark): a recorded unit of knowing. The name nods to the *engram*, the hypothetical trace a memory leaves in the brain.
 
+<p align="center">
+  <img src="docs/images/graph-view.png" alt="kEngram web UI link graph: one thought's neighborhood, with PR, contract, and grading thoughts referencing an M7.3 retrieval-eval plan" width="720">
+  <br>
+  <sub>The read-only web UI's link graph: one thought's neighborhood in the author's live corpus. PRs, the contract, and the grades reference the M7.3 eval plan, which refines an earlier embedding-model thought.</sub>
+</p>
+
 ## Why kEngram
 
 kEngram gives any MCP-capable agent (Claude Code, Claude Desktop, opencode, Cline, …) a **shared, persistent memory** backed by your own Postgres. A thought captured from one client is searchable from any other — across sessions, models, and machines.
