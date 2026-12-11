@@ -1,5 +1,7 @@
 # kEngram
 
+[![muckers/kEngram MCP server](https://glama.ai/mcp/servers/muckers/kEngram/badges/score.svg)](https://glama.ai/mcp/servers/muckers/kEngram)
+
 Self-hosted, MCP-native memory service for AI agents. Single Rust binary; Postgres + pgvector backing store; vendor-neutral via an OpenAI-compatible embedding endpoint.
 
 > *kEngram* — **ken** (to know) + **-gram** (a recorded mark): a recorded unit of knowing. The name nods to the *engram*, the hypothetical trace a memory leaves in the brain.
