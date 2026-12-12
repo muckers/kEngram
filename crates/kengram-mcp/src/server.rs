@@ -392,7 +392,7 @@ impl KengramServer {
     }
 
     #[tool(
-        description = "Recent thoughts in (optional) scope, ordered newest first. No retrieval scoring — just chronological browsing."
+        description = "List the most recently captured thoughts, newest first, with no relevance scoring. Use it to see what was captured lately (at the start of a session, or to review what another agent just saved) or to browse a scope chronologically; use `search_thoughts` instead when you have a topic or question. Filter with `scope` (exact match) or `scope_prefix` (namespace), not both. Retracted thoughts are excluded. Returns `{results: [{thought_id, content, scope, source, created_at, metadata}]}`; tags are not included, so call `get_thought` on a result for tags and provenance. Read-only."
     )]
     async fn recent_thoughts(
         &self,
@@ -436,7 +436,7 @@ impl KengramServer {
     }
 
     #[tool(
-        description = "Fetch a single thought by ID along with its provenance: whether it's been embedded ('indexed' or 'pending'), when it was embedded, the LLM-extracted tags (with tagger model_id/version/extracted_at), and any retraction state."
+        description = "Fetch one thought by ID with its full provenance. Use it when a result from `search_thoughts`, `recent_thoughts` or `get_related_thoughts` needs checking: `get_related_thoughts` returns only a 400-character preview, and none of them carry full provenance. Returns `{thought: {thought_id, content, scope, source, created_at, metadata}, provenance: {...}}`. Provenance holds `embedding_status` ('indexed', or 'pending' if not yet in vector search) and `embedded_at`; the LLM-extracted `tags`, with the tagger's model, version, prompt hash and extraction time; `retracted_at`/`retracted_reason` (retracted thoughts are hidden from search and recent lists but still fetchable here); and `rescoped_at`/`previous_scope` from the last re-filing. An unknown ID returns \"thought not found\". Read-only."
     )]
     async fn get_thought(
         &self,
