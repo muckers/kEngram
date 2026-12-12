@@ -17,10 +17,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Glama's admin Dockerfile form.
 
 ### Changed
+- **Clearer `recent_thoughts` and `get_thought` tool descriptions.** Each now
+  says when to use it (and when to use another tool), what it returns, and
+  its edge cases (retracted thoughts, unknown IDs). Only the text agents see
+  in `tools/list` changed; arguments, behavior and output are the same.
 - **Logs go to stderr for every command** (previously stdout), so stdout is
   free for the stdio protocol and for report output (`stats`, `audit`, …).
   systemd captures both streams, so journald output is unchanged; anything
   that piped kengram's stdout to read logs should read stderr instead.
+
+### Fixed
+- **`--config` help text.** It said the flag "overrides" the home config,
+  which reads as replacement; the files are layered (keys in the `--config`
+  file win, keys it omits keep the home file's values, `KENGRAM_*` env vars
+  override both), as DEVELOPMENT.md already described.
 
 ## [0.5.0] — 2026-12-06
 
