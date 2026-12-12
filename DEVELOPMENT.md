@@ -368,6 +368,24 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/ -H 'Host: localh
 
 **Security.** The UI is read-only by construction (the `/api/*` handlers call only read orchestrators; there are no write routes) but has **no per-user auth** — anyone who can reach it can read the entire corpus, including private scopes. It inherits the same boundary as `/mcp`: the `[server].allowed_hosts` Host allowlist plus your network perimeter. The intended deployment is behind a perimeter you trust (e.g. a Tailnet-only reverse proxy); do not expose it to an untrusted network. To turn it back off: set `enabled = false` and restart — `/mcp` is unaffected.
 
+### Serve MCP over stdio (`kengram stdio`)
+
+`kengram serve` is the normal way to run kEngram: one long-lived HTTP server that every client reaches at `/mcp`. `kengram stdio` is the alternative for a client that launches the server itself and talks MCP over stdin/stdout. It serves the same ten tools against the same database, with no HTTP listener and no web UI, and it runs until the client closes stdin.
+
+```json
+{
+  "mcpServers": {
+    "kengram": { "command": "kengram", "args": ["stdio"] }
+  }
+}
+```
+
+- **Logs go to stderr** (for every command), so stdout carries only the protocol.
+- **Each client gets its own process.** They share Postgres and the server is stateless, so several can run at once, alongside `kengram serve`. Embedding and tagging still need `kengram worker` running somewhere; `stdio` only enqueues jobs, like `serve`.
+- **Config is the same** (home TOML, `--config`, `KENGRAM_*` env vars).
+
+`contrib/glama/start.sh` wraps this for a self-contained container: it starts a throwaway Postgres + pgvector in `/tmp`, runs `kengram migrate`, then `exec kengram stdio` with no embedder or tagger (search runs trigram-only). Glama's MCP directory uses it to inspect and grade the tools; see `contrib/glama/README.md`. It is not a deployment: the data disappears with the container.
+
 ## Configuration reference
 
 Defaults live in code. Override via `~/.config/kengram/kengram.toml`, a `--config <path>` argument, or `KENGRAM_*` env vars (nested via `__`, e.g. `KENGRAM_DATABASE__URL`). Layering order: defaults → user TOML → `--config` TOML → env. Later wins.

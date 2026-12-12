@@ -6,6 +6,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- **`kengram stdio`: MCP over stdin/stdout.** Serves the same tools as
+  `kengram serve` to one client that launches kengram as a child process
+  (stdio-only MCP clients, Glama's directory inspection). No HTTP listener,
+  no web UI, no wire change on `/mcp`.
+- **`contrib/glama/`: a self-contained inspection recipe.** `start.sh` starts
+  a throwaway Postgres + pgvector in `/tmp`, migrates, and runs
+  `kengram stdio` with no embedder or tagger; the README lists the values for
+  Glama's admin Dockerfile form.
+
+### Changed
+- **Logs go to stderr for every command** (previously stdout), so stdout is
+  free for the stdio protocol and for report output (`stats`, `audit`, …).
+  systemd captures both streams, so journald output is unchanged; anything
+  that piped kengram's stdout to read logs should read stderr instead.
+
 ## [0.5.0] — 2026-12-06
 
 Tagger prompts become a file edit instead of a code change, and every tag

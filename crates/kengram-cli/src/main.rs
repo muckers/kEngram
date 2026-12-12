@@ -47,6 +47,11 @@ struct Cli {
 enum Command {
     /// Run the MCP/HTTP server.
     Serve,
+    /// Serve MCP over stdio for a single client that launches kengram as a
+    /// child process (stdio-only MCP clients, Glama's inspection). Same tools
+    /// and database as `serve`; no HTTP listener and no web UI. Logs go to
+    /// stderr so stdout carries only the protocol.
+    Stdio,
     /// Apply pending database migrations.
     Migrate,
     /// Long-running worker process: drains both `pending_embeddings` and
@@ -251,9 +256,14 @@ enum BenchAction {
 fn init_tracing() {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,kengram=debug"));
+    // stderr, not stdout: `kengram stdio` speaks MCP on stdout, so a log line
+    // there would corrupt the protocol stream. systemd sends both streams to
+    // the journal, and commands that print reports (`stats`, `audit`, …) keep
+    // stdout for their output alone.
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_target(false)
+        .with_writer(std::io::stderr)
         .init();
 }
 
@@ -439,22 +449,84 @@ fn build_tagger(c: &TaggerConfig) -> anyhow::Result<ResolvedTagger> {
     }
 }
 
-async fn run_serve(config: Config) -> anyhow::Result<()> {
-    let pool = PgPoolOptions::new()
-        .max_connections(config.database.max_connections)
-        .connect(&config.database.url)
-        .await
-        .with_context(|| format!("connecting to {}", config.database.url))?;
+/// What both MCP transports (`serve`, `stdio`) need to build a
+/// `KengramServer`, resolved once from config so the two can't drift apart.
+struct ServerParts {
+    pool: sqlx::PgPool,
+    embedder: Arc<dyn Embedder>,
+    reranker: Option<Arc<dyn Reranker>>,
+    /// Stamped onto `pending_tags` rows at capture time; `None` when no
+    /// tagger is configured.
+    tagger_model_id: Option<String>,
+}
 
-    let embedder = build_embedder(&config.embedder)?;
-    let reranker = build_reranker(&config.reranker)?;
-    // Server only needs the tagger model_id (to stamp pending_tags rows).
-    // The actual tagger HTTP client lives in the worker process.
-    let ResolvedTagger {
-        tagger: _,
-        model_id: tagger_model_id,
-        version: _,
-    } = build_tagger(&config.tagger)?;
+impl ServerParts {
+    async fn build(config: &Config) -> anyhow::Result<Self> {
+        let pool = PgPoolOptions::new()
+            .max_connections(config.database.max_connections)
+            .connect(&config.database.url)
+            .await
+            .with_context(|| format!("connecting to {}", config.database.url))?;
+
+        let embedder = build_embedder(&config.embedder)?;
+        let reranker = build_reranker(&config.reranker)?;
+        // The server only needs the tagger model_id (to stamp pending_tags
+        // rows). The actual tagger HTTP client lives in the worker process.
+        let ResolvedTagger {
+            tagger: _,
+            model_id: tagger_model_id,
+            version: _,
+        } = build_tagger(&config.tagger)?;
+
+        Ok(Self {
+            pool,
+            embedder,
+            reranker,
+            tagger_model_id,
+        })
+    }
+
+    fn server(&self) -> KengramServer {
+        KengramServer::new(
+            self.pool.clone(),
+            self.embedder.clone(),
+            self.reranker.clone(),
+            self.tagger_model_id.clone(),
+        )
+    }
+}
+
+/// `kengram stdio`: one MCP session over stdin/stdout, for a client that
+/// launches kengram as a child process. Runs until the client closes stdin.
+async fn run_stdio(config: Config) -> anyhow::Result<()> {
+    use rmcp::ServiceExt;
+
+    let parts = ServerParts::build(&config).await?;
+    tracing::info!(
+        embedder_endpoint = %config.embedder.endpoint,
+        model_id = %config.embedder.model_id,
+        tagger = %match parts.tagger_model_id.as_deref() {
+            Some(id) => format!("enabled ({id})"),
+            None => "disabled".to_string(),
+        },
+        "kengram stdio started"
+    );
+
+    let running = parts
+        .server()
+        .serve(rmcp::transport::stdio())
+        .await
+        .context("starting the MCP stdio session")?;
+    let reason = running
+        .waiting()
+        .await
+        .context("MCP stdio session task failed")?;
+    tracing::info!(?reason, "kengram stdio session ended");
+    Ok(())
+}
+
+async fn run_serve(config: Config) -> anyhow::Result<()> {
+    let parts = Arc::new(ServerParts::build(&config).await?);
 
     let bind: SocketAddr = config
         .server
@@ -462,17 +534,9 @@ async fn run_serve(config: Config) -> anyhow::Result<()> {
         .parse()
         .with_context(|| format!("parsing server.bind = {:?}", config.server.bind))?;
 
-    let pool_for_factory = pool.clone();
-    let embedder_for_factory = embedder.clone();
-    let reranker_for_factory = reranker.clone();
-    let tagger_model_id_for_factory = tagger_model_id.clone();
-    let factory = move || {
-        Ok(KengramServer::new(
-            pool_for_factory.clone(),
-            embedder_for_factory.clone(),
-            reranker_for_factory.clone(),
-            tagger_model_id_for_factory.clone(),
-        ))
+    let factory = {
+        let parts = parts.clone();
+        move || Ok(parts.server())
     };
 
     let cancel = CancellationToken::new();
@@ -506,9 +570,9 @@ async fn run_serve(config: Config) -> anyhow::Result<()> {
     // Host-header guard mirroring the rmcp `allowed_hosts` check on `/mcp`.
     if config.web.enabled {
         app = app.merge(kengram_web::router(kengram_web::WebState {
-            pool: pool.clone(),
-            embedder: embedder.clone(),
-            reranker: reranker.clone(),
+            pool: parts.pool.clone(),
+            embedder: parts.embedder.clone(),
+            reranker: parts.reranker.clone(),
             allowed_hosts: config.server.allowed_hosts.clone(),
         }));
         tracing::info!("web: read-only UI mounted at / and /api (M8)");
@@ -527,7 +591,7 @@ async fn run_serve(config: Config) -> anyhow::Result<()> {
         allowed_hosts = %allowed_hosts_summary,
         embedder_endpoint = %config.embedder.endpoint,
         model_id = %config.embedder.model_id,
-        tagger = %match tagger_model_id.as_deref() {
+        tagger = %match parts.tagger_model_id.as_deref() {
             Some(id) => format!("enabled ({id})"),
             None => "disabled".to_string(),
         },
@@ -1191,6 +1255,7 @@ async fn main() -> anyhow::Result<()> {
 
     match cli.command {
         Command::Serve => run_serve(config).await,
+        Command::Stdio => run_stdio(config).await,
         Command::Migrate => run_migrate(config).await,
         Command::Worker => run_worker(config).await,
         Command::EmbedBackfill {
@@ -2093,5 +2158,132 @@ mod rescope_cli_tests {
             "r",
         ]);
         assert!(err.is_err());
+    }
+}
+
+#[cfg(test)]
+mod stdio_tests {
+    use super::*;
+    use rmcp::ServiceExt;
+    use serde_json::{Value, json};
+    use sqlx::PgPool;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf};
+
+    /// Drives `KengramServer` over an in-memory pipe with the same
+    /// newline-delimited JSON-RPC framing `kengram stdio` uses on
+    /// stdin/stdout, with the embedder unreachable (the Glama inspection
+    /// setup): every tool is listed and `capture` still succeeds.
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn stdio_transport_lists_tools_and_captures_without_embedder(pool: PgPool) {
+        let embedder = build_embedder(&EmbedderConfig {
+            endpoint: "http://127.0.0.1:9/v1".to_string(),
+            timeout_seconds: 1,
+            ..EmbedderConfig::default()
+        })
+        .expect("embedder client builds without contacting the endpoint");
+        let parts = ServerParts {
+            pool,
+            embedder,
+            reranker: None,
+            tagger_model_id: None,
+        };
+
+        let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+        let server = tokio::spawn(async move {
+            parts
+                .server()
+                .serve(tokio::io::split(server_io))
+                .await
+                .expect("MCP session starts")
+                .waiting()
+                .await
+        });
+
+        let (client_read, mut client_write) = tokio::io::split(client_io);
+        let mut lines = BufReader::new(client_read).lines();
+
+        send(
+            &mut client_write,
+            json!({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+            "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                       "clientInfo": {"name": "stdio-test", "version": "0"}}}),
+        )
+        .await;
+        assert_eq!(recv(&mut lines).await["id"], 0);
+
+        send(
+            &mut client_write,
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        )
+        .await;
+        send(
+            &mut client_write,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        )
+        .await;
+        let listed = recv(&mut lines).await;
+        let mut names: Vec<String> = listed["result"]["tools"]
+            .as_array()
+            .expect("tools array")
+            .iter()
+            .map(|t| t["name"].as_str().expect("tool name").to_string())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "capture",
+                "get_related_thoughts",
+                "get_thought",
+                "link_thoughts",
+                "list_scopes",
+                "recent_thoughts",
+                "rescope_thought",
+                "retract_thought",
+                "search_thoughts",
+                "unlink_thoughts",
+            ]
+        );
+
+        send(&mut client_write, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "capture",
+                       "arguments": {"content": "stdio transport test thought", "source": "test"}}}))
+        .await;
+        let captured = recv(&mut lines).await;
+        let body: Value = serde_json::from_str(
+            captured["result"]["content"][0]["text"]
+                .as_str()
+                .expect("capture returns text content"),
+        )
+        .expect("capture text is JSON");
+        assert_eq!(body["embedding_status"], "pending");
+        assert_eq!(body["is_duplicate"], false);
+
+        // Closing our write side is the stdin EOF a real client gives on exit;
+        // the session must then end on its own.
+        client_write
+            .shutdown()
+            .await
+            .expect("close client write side");
+        tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .expect("session ends within 10s of EOF")
+            .expect("server task joins")
+            .expect("session ends cleanly");
+    }
+
+    async fn send(w: &mut (impl AsyncWriteExt + Unpin), msg: Value) {
+        let mut line = msg.to_string();
+        line.push('\n');
+        w.write_all(line.as_bytes()).await.expect("write to server");
+    }
+
+    async fn recv(lines: &mut Lines<BufReader<ReadHalf<DuplexStream>>>) -> Value {
+        let line = tokio::time::timeout(Duration::from_secs(10), lines.next_line())
+            .await
+            .expect("server replies within 10s")
+            .expect("read from server")
+            .expect("server closed the pipe early");
+        serde_json::from_str(&line).expect("server writes one JSON object per line")
     }
 }

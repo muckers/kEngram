@@ -4,7 +4,7 @@
 **Name:** kEngram (renamed from "Engram" on 2026-05-25 — see revision history)
 **Author:** [you]
 **Reviewers:** [TBD]
-**Last updated:** 2026-11-06
+**Last updated:** 2026-12-12
 
 ---
 
@@ -109,7 +109,7 @@ The system is built in seven capability milestones (M1–M7), preceded by a smal
 
 kEngram is a *client* of the local vLLM endpoint, not the operator of it. vLLM is presumed to be serving primary inference traffic to other Tailscale-connected devices anyway; kEngram piggybacks on that infrastructure. Three logical components, one binary:
 
-- **MCP/HTTP surface.** Streamable HTTP transport speaking MCP. Same binary also exposes an admin HTTP API.
+- **MCP/HTTP surface.** Streamable HTTP transport speaking MCP at `/mcp` (`kengram serve`). Same binary also exposes an admin HTTP API. A second transport, stdio (`kengram stdio`), serves the same tools from the same `KengramServer` to one client that launches the binary as a child process (stdio-only MCP clients, directory inspection such as Glama's). It has no HTTP listener and no web UI, and it changes nothing about the HTTP deployment.
 - **Core service.** Capture, search, retraction, scope management.
 - **Worker.** [M2+] Runs two drainer tasks in a Tokio process when the binary is launched in `worker` mode: the embed drainer (always on; pulls from `pending_embeddings`) and the tag drainer ([M4+]; pulls from `pending_tags` when `[tagger].provider` is non-empty). **The worker process does not exist in M1**; capture-side embedding is synchronous in the server process. From M2 onward all derived-signal production is async.
 
@@ -715,3 +715,5 @@ Carrying forward:
 - **2026-11-08** — **M7.2 contract review pass (Ron).** Five fixes folded into `docs/milestones/m7.2-thought-rescoping.md` before the implementation plan: (1) the audit insert spec corrected to a **locking pre-read + CTE chain** — PG 16 `UPDATE ... RETURNING` yields the *new* row (OLD.* is PG 18+), so `old_scope` must come from the pre-read, and in a subtree rename every row's old value differs; (2) the audit trail's transport tag (`source CHECK ('cli','mcp')`) replaced by a free-text **`actor`** column per the `thoughts.source` convention — transport is not identity; the trail must name which agent moved a thought; (3) tag-requeue **queue cost** documented — oldest-first claiming means a subtree requeue (≈ 276 thoughts for `rjf.tech`: ~27 h CPU / ~2.8 h nightly-GPU backlog) lands ahead of later captures; `--dry-run` must print the requeue count; claim-order priority deferred to the M9-flagged `claim_pending` work; (4) rescopes skip the tag requeue for retracted thoughts (the drainer doesn't filter `retracted_at`; retracted tags feed nothing); (5) wording/escape fixes (immutability vs mutability typo; escape `\` itself in the LIKE predicate). §5 DDL, §8 tool row, §10 mechanism 1 synced.
 
 - **2026-11-08** — **M7.2 plan-time rulings recorded; implementation plan approved (Ron).** The two questions the contract pinned as plan-time decisions were ruled (Ron): `get_thought`/web detail surface a **last-rescope hint** (`rescoped_at` + `previous_scope`, mirroring the `retracted_at` fields on the same provenance shape; full `scope_changes` history stays SQL-only), and `reason` is **required everywhere** — both CLI forms, required `rescope_thought` arg, blank rejected (stricter than the subtree-only middle option). Also resolved a wording inconsistency found while planning: the single-thought form's self-equal rescope is the idempotency no-op, not a usage error — the up-front guard belongs to the subtree form. Rulings + rationale in the contract doc's History; implementation starts with migration `0012_thought_rescoping.sql`.
+
+- **2026-12-12** — **stdio transport added (approved, Ron).** `kengram stdio` serves MCP over stdin/stdout alongside the Streamable HTTP transport (§4). Same `KengramServer`, same tools and schemas, same Postgres; no new MCP tools, no schema migrations, no wire change on `/mcp`. Motivation: Glama's MCP directory grades tool quality by launching the server through `mcp-proxy`, which only wraps a stdio command, and some local clients only speak stdio. Each stdio client runs its own short-lived process against the shared database; that is safe because the server is stateless per request. Logging moved to stderr for every command so stdout stays clean for the protocol (systemd captures both streams, so journald output is unchanged). A self-contained inspection image recipe lives in `contrib/glama/` (throwaway Postgres in `/tmp`, no embedder or tagger); it is not a deployment shape.
