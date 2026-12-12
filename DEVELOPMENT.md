@@ -2,7 +2,7 @@
 
 The operator reference for kEngram: first-time setup, common operations, the full configuration knob list, tagger version history, the relational link graph, day-to-day workflows, and troubleshooting. README is the front-door pitch; everything operator-facing lives here.
 
-Quick start assumes macOS with Docker, Rust (`rustc` 1.95+), `sqlx-cli`, and Ollama already installed.
+Quick start needs Docker and Rust (`rustc` 1.95+). Ollama is only for tagging, and `sqlx-cli` only for contributors who change SQL.
 
 ## Install prerequisites
 
@@ -16,37 +16,40 @@ If you don't already have these, here's the canonical install for each:
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
   ```
 
-- **`sqlx-cli`** — matches the workspace's `sqlx 0.8` + Postgres + rustls stack:
+- **`sqlx-cli`** (contributors only; running kEngram doesn't need it, since `kengram migrate` applies the migrations compiled into the binary) — matches the workspace's `sqlx 0.8` + Postgres + rustls stack:
 
   ```bash
   cargo install sqlx-cli --no-default-features --features rustls,postgres
   ```
 
-  `--no-default-features` keeps MySQL/SQLite codepaths out; `rustls` matches the workspace's TLS choice; `postgres` is the only DB kEngram uses. This gives you the `sqlx migrate run` command used in step 4 below, plus `cargo sqlx prepare` for regenerating the committed `.sqlx/` offline-query metadata after changing any `sqlx::query!` macro (see step 5).
+  `--no-default-features` keeps MySQL/SQLite codepaths out; `rustls` matches the workspace's TLS choice; `postgres` is the only DB kEngram uses. This gives you `cargo sqlx prepare` for regenerating the committed `.sqlx/` offline-query metadata after changing any `sqlx::query!` macro (see step 5), and `sqlx migrate run` as an alternative to `kengram migrate`.
 
-- **Ollama** — `brew install ollama` on macOS (or download from [ollama.com](https://ollama.com/download)). The desktop app starts the daemon automatically; otherwise run `ollama serve`.
+- **Ollama** (only for tagging; the embedder runs in Docker) — `brew install ollama` on macOS (or download from [ollama.com](https://ollama.com/download)). The desktop app starts the daemon automatically; otherwise run `ollama serve`.
 
 ## Quick launch (recommended)
 
 Four checked-in scripts at the repo root drive the dev stack with minimal typing. This is the recommended path; the step-by-step [Manual setup (advanced)](#manual-setup-advanced) below is the fallback when you need to run or customize an individual step.
 
-**One-time prerequisites** (see [Install prerequisites](#install-prerequisites)): Docker, the Rust toolchain, `sqlx-cli`, and Ollama installed and running. Pull the tagger model into the host Ollama (the embedder runs in Docker — `start_stack.sh` pulls `bge-m3` into the `ollama-embed` container on first run, so you don't pull it on the host):
+**One-time prerequisites** (see [Install prerequisites](#install-prerequisites)): Docker and the Rust toolchain. For tagging, also Ollama with the tagger model pulled (the embedder runs in Docker — `start_stack.sh` pulls `bge-m3` into the `ollama-embed` container on first run, so you don't pull it on the host):
 
 ```bash
-ollama pull qwen3-coder:30b    # tagging (worker, on by default)
+ollama pull qwen3-coder:30b    # tagging only; skip it and run ./start_worker.sh off
 ```
+
+**Config without a config file.** With no `~/.config/kengram/kengram.toml`, `start_server.sh` and `start_worker.sh` pass `--config config/kengram.quickstart.toml`. That file matches the containers `start_stack.sh` runs: server on `127.0.0.1:8081` (TEI owns `:8080`), embedder on `:11435`, TEI reranker on `:8080`, web UI on, and tagging via the host Ollama on `:11434`. Once you have a `kengram.toml`, the scripts pass nothing and your file applies.
 
 | Script | What it does |
 |---|---|
 | `./start_stack.sh` | Brings up the backing containers (`postgres`, the `tei` reranker, and the dedicated CPU-only `ollama-embed` for embeddings) and blocks until Postgres + ollama-embed are ready, pulling `bge-m3` on first run. The embedder lives off the host GPU so it never contends with the host Ollama (which serves the tagger). Pass `--tagger` to also start the opt-in deterministic tagger sidecar. Sets no env vars — service config lives in `docker-compose.yml`. |
-| `./start_server.sh` | Runs `kengram serve` in the foreground (MCP server on `127.0.0.1:8081`, endpoint `/mcp`). Reads its DB URL from `kengram.toml` / `KENGRAM_DATABASE__URL` / the built-in default. |
-| `./start_worker.sh` | Runs `kengram worker` in the foreground — drains `pending_embeddings` and `pending_tags`. Honors your `[tagger]` config; with no config file it defaults to tagging via local Ollama. `off` forces embed-only. |
+| `./start_server.sh` | Runs `kengram serve` in the foreground (MCP server on `127.0.0.1:8081`, endpoint `/mcp`; web UI at `/`) using your `kengram.toml`, or the quick-start config if you have none. |
+| `./start_worker.sh` | Runs `kengram worker` in the foreground — drains `pending_embeddings` and `pending_tags`. Honors your `[tagger]` config; with no config file the quick-start config tags via local Ollama. `off` forces embed-only and leaves tag jobs queued. |
 | `./stop_stack.sh` | Stops the backing containers. Default keeps the containers and the Postgres data volume for a fast resume; `--down` removes the containers and network (the data volume is still preserved). |
 
 **Two-terminal flow:**
 
 ```bash
 ./start_stack.sh                 # add --tagger only if using the sidecar tagger
+cargo run --bin kengram -- migrate   # first run, and after pulling new migrations
 
 # Terminal 1 — MCP server (foreground; Ctrl-C to stop):
 ./start_server.sh
@@ -60,17 +63,19 @@ ollama pull qwen3-coder:30b    # tagging (worker, on by default)
 
 `start_stack.sh` exits once Postgres is ready (TEI keeps warming in the background — only reranked search waits on it). The server and worker both run in the foreground, so each wants its own terminal.
 
-**The worker honors your tagger config.** Precedence is built-in defaults < `~/.config/kengram/kengram.toml` < `KENGRAM_*` env. `start_worker.sh` stays out of the way: if you have a `kengram.toml` (or set `KENGRAM_TAGGER__*` yourself), it's used as-is. **Only when no config file exists** does the script enable a zero-config default — tagging via local Ollama (`qwen3-coder:30b`) — so a fresh checkout tags out of the box.
+**The worker honors your tagger config.** Precedence is built-in defaults < `~/.config/kengram/kengram.toml` (or the quick-start config when that file is absent) < `KENGRAM_*` env. If you have a `kengram.toml`, it's used as-is. Without one, the quick-start config tags via local Ollama (`qwen3-coder:30b`), so a fresh checkout tags out of the box once the model is pulled.
+
+The server queues a tag job for each new thought whenever *its* config has a tagger, and only the worker calls the tagger. So `off` doesn't lose anything: the jobs wait, and the next run without `off` tags them.
 
 ```bash
-./start_worker.sh                # honor kengram.toml; else default to Ollama tagging
-./start_worker.sh off            # force embed-only this run (no tagging)
-KENGRAM_TAGGER__MODEL_NAME=gemma3:12b ./start_worker.sh             # one-off override (wins over the file)
+./start_worker.sh                # honor kengram.toml; else the quick-start config
+./start_worker.sh off            # embed-only this run; tag jobs stay queued
+KENGRAM_TAGGER__MODEL_NAME=gemma3:12b KENGRAM_TAGGER__MODEL_ID=ollama/gemma3:12b ./start_worker.sh   # one-off override (wins over the file)
 ```
 
 To run a different tagger backend persistently — vLLM, OpenRouter, the HTTP sidecar, or another Ollama model — put a `[tagger]` block in `~/.config/kengram/kengram.toml` (see [Configuration reference](#configuration-reference)); the script honors it.
 
-> **Backfill note.** The worker only tags *newly enqueued* thoughts. After enabling or switching the tagger, catch up the existing corpus with `kengram tag --force` (re-tags regardless of version), or `kengram tag --rerun --since 1970-01-01T00:00:00Z`.
+> **Backfill note.** The worker only tags *enqueued* thoughts, and the server enqueues only while its own config has a tagger. A job is also dropped when tagging fails: at once for a permanent error (e.g. the model isn't pulled: Ollama answers 404), after 5 attempts (~25 s) when the tagger is unreachable. So pull the model before running the worker without `off`. Direct `kengram` commands read only `~/.config/kengram/kengram.toml`, so without one pass `--config config/kengram.quickstart.toml` (e.g. `cargo run --bin kengram -- --config config/kengram.quickstart.toml tag` tags every never-tagged thought). After enabling the tagger on a server that ran without one, or switching the tagger, catch up the existing corpus with `kengram tag --force` (re-tags regardless of version), or `kengram tag --rerun --since 1970-01-01T00:00:00Z`.
 >
 > **Retag is destructive** — it overwrites the `tags` JSONB in place, and there is no tag-history table. Before a corpus-wide retag, snapshot first: `kengram tag --snapshot --force …` writes all non-retracted rows' tags + provenance to `./kengram-tag-snapshot-<unixtime>.json` (or `--snapshot=PATH`) before tagging. The equivalent by hand is `psql "$DATABASE_URL" -c "\copy (SELECT id, tags, tags_extractor_model, tags_extractor_version FROM thoughts WHERE retracted_at IS NULL) TO 'snapshot.csv' CSV HEADER"`. Recover individual rows by hand if a pass produces worse tags.
 
@@ -101,7 +106,7 @@ docker compose ps postgres
 export DATABASE_URL="postgres://kengram:kengram@localhost:5432/kengram"
 ```
 
-Plain `DATABASE_URL` is read by `sqlx-cli` (for `sqlx migrate run` / `cargo sqlx prepare`) and by the build-time `sqlx::query!` macros — it is NOT read by the running kengram binary. At runtime the binary reads its database URL from config via figment: the `KENGRAM_` env prefix with `__` nesting (`KENGRAM_DATABASE__URL`), the `~/.config/kengram/kengram.toml` `[database].url` key, or the hardcoded default. The two carry the same value by default, so exporting `DATABASE_URL` to the connection string above keeps the toolchain and the binary in agreement. Add it to your shell rc if you don't want to set it every session.
+Plain `DATABASE_URL` is read by `sqlx-cli` (for `cargo sqlx prepare`, or `sqlx migrate run` if you prefer it to `kengram migrate`) and by the build-time `sqlx::query!` macros — it is NOT read by the running kengram binary. At runtime the binary reads its database URL from config via figment: the `KENGRAM_` env prefix with `__` nesting (`KENGRAM_DATABASE__URL`), the `~/.config/kengram/kengram.toml` `[database].url` key, or the hardcoded default. The two carry the same value by default, so exporting `DATABASE_URL` to the connection string above keeps the toolchain and the binary in agreement. Add it to your shell rc if you don't want to set it every session.
 
 `sqlx::query!` macros and the `sqlx::test` attribute both require `DATABASE_URL` to be set at *build time*, not just at runtime. The `.env` file at the workspace root is read by `sqlx-cli` but NOT by `cargo build` — set `DATABASE_URL` in your shell or pass it inline: `DATABASE_URL=... cargo build`.
 
@@ -145,10 +150,10 @@ docker compose ps tei
 Smoke:
 
 ```bash
-curl -s http://localhost:8081/health
+curl -s http://localhost:8080/health
 # expect: 200 (empty body is OK)
 
-curl -s http://localhost:8081/rerank \
+curl -s http://localhost:8080/rerank \
   -H 'Content-Type: application/json' \
   -d '{"query":"reproducibility","texts":["Nix is reproducible","Redis is fast","Bazel is powerful"]}' \
   | jq .
@@ -222,13 +227,13 @@ cargo run --bin kengram -- worker
 
 ### 4. Run migrations
 
-On a fresh checkout, run migrations with `sqlx-cli` directly — no compilation needed:
+The migrations are compiled into the binary, so kengram applies them itself (idempotent; safe to re-run):
 
 ```bash
-sqlx migrate run
+cargo run --bin kengram -- migrate
 ```
 
-Once the workspace is built (step 5), `cargo run --bin kengram -- migrate` is the equivalent idempotent form.
+If you have `sqlx-cli`, `sqlx migrate run` is equivalent and needs no compile.
 
 The migration set (currently 12 numbered files in `migrations/`) ships the schema described in `DESIGN.md` §5, plus subsequent additions: thought retraction, the thought_links graph layer, polymorphic link targets, soft-delete + migration_audit, the JSONB cleanup that removed the redundant `tags.relations` copy, and the `scope_changes` append-only audit table behind thought rescoping (0012, M7.2).
 
@@ -241,7 +246,7 @@ cargo build --workspace
 cargo test --workspace                       # unit + sqlx::test
 cargo test --workspace --features integration   # adds a live-Ollama round-trip test
 
-cargo run --bin kengram -- serve              # starts the MCP server on 127.0.0.1:8081
+cargo run --bin kengram -- serve              # MCP server on [server].bind (8081 with the quick-start config)
 cargo run --bin kengram -- worker             # in a second shell — drains pending_embeddings + pending_tags
 cargo run --bin kengram -- stats              # corpus + storage telemetry; operator-facing snapshot
 cargo run --bin kengram -- audit migrations   # per-migration audit log
@@ -356,12 +361,12 @@ It mounts on the **same `[server].bind` address** as `/mcp`, under `/` (pages) a
 web: read-only UI mounted at / and /api (M8)
 ```
 
-Local dev smoke (default bind `127.0.0.1:8080`; the Tier 1 convention is `:8081`):
+Local dev smoke (the quick-start config turns the web UI on and binds `127.0.0.1:8081`; the built-in default bind is `127.0.0.1:8080`, which the TEI container also uses):
 
 ```bash
-cargo run --bin kengram -- serve          # with [web].enabled = true
-# then open http://localhost:8080/ in a browser
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/ -H 'Host: localhost'   # -> 200
+./start_server.sh                          # or: cargo run --bin kengram -- serve, with [web].enabled = true
+# then open http://localhost:8081/ in a browser
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8081/ -H 'Host: localhost'   # -> 200
 ```
 
 **It rides the existing deployment.** Because it's part of `kengram serve`, a production install that already runs `kengram serve` behind a reverse proxy just needs the flag + a restart — no new systemd unit, no new port, no proxy change (the proxy already forwards all paths to the serve address). 
@@ -412,7 +417,7 @@ timeout_seconds = 5
 
 [reranker]                                              # opt-in
 provider = "tei"                                        # "" = silent-disable
-endpoint = "http://localhost:8081"                      # no /v1 suffix; reranker appends /rerank
+endpoint = "http://localhost:8080"                      # no /v1 suffix; reranker appends /rerank
 model_id = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 timeout_seconds = 30
 
@@ -451,7 +456,7 @@ Env override examples: `KENGRAM_WORKER__TICK_INTERVAL_SECONDS=2 cargo run --bin 
 
 | knob | default | what it does |
 |---|---|---|
-| `bind` | `"127.0.0.1:8081"` | Listen address. Tier 0 (localhost) is the default. Tier 1 (Tailnet) is a non-loopback bind — set this to the Tailscale interface IP or `0.0.0.0:<port>`. No code change required. |
+| `bind` | `"127.0.0.1:8080"` | Listen address (the quick-start config uses `127.0.0.1:8081`, since TEI owns `:8080`). Tier 0 (localhost) is the default. Tier 1 (Tailnet) is a non-loopback bind — set this to the Tailscale interface IP or `0.0.0.0:<port>`. No code change required. |
 | `allowed_hosts` | `[]` (use rmcp's safe default) | Host names / IPs the MCP server's DNS-rebinding protection accepts on the `Host` header. Empty = rmcp default (`localhost` / `127.0.0.1` / `::1`). A non-empty list REPLACES the default. |
 
 When binding non-loopback, include both the bare hostname AND `hostname:port` forms the client uses, plus IP and `ip:port` forms — the rmcp matcher checks both. Leaving this list empty when bind is non-loopback effectively rejects every non-localhost request; the symptom is "rejected request with disallowed Host header" warnings in the serve log. Bypass-all is intentionally not exposed — Tailnet ACLs plus an explicit allowlist is Tier 1 auth.
@@ -491,7 +496,7 @@ The reranker is the optional cross-encoder stage that re-scores the top `candida
 | knob | default | what it does |
 |---|---|---|
 | `provider` | `""` | `""` = disabled; `"tei"` = TEI sidecar (currently the only supported provider). |
-| `endpoint` | `"http://localhost:8081"` | Service root, no `/v1` suffix. The reranker client appends `/rerank`. |
+| `endpoint` | `"http://localhost:8080"` | Service root, no `/v1` suffix. The reranker client appends `/rerank`. |
 | `model_id` | `"BAAI/bge-reranker-v2-m3"` | kEngram-side stable identity. Dev override: `"cross-encoder/ms-marco-MiniLM-L-6-v2"` (matches the docker-compose pin). |
 | `timeout_seconds` | `30` | Per-request timeout. MiniLM is sub-100ms on Apple Silicon; BGE-v2-m3 on GPU is similar; ARM CPU runs of BGE-v2-m3 are minutes per call (don't). |
 | `max_batch` | `32` | Max candidate pairs per rerank HTTP call. Searches with a larger `candidate_pool` are split into batches of this size and merged, so it **must not exceed TEI's `--max-client-batch-size`** (default 32). Raise both together to rerank bigger result limits in one round-trip. |
@@ -781,10 +786,10 @@ Defaults to `./kengram-backup-<timestamp>.tar.gz`; override with `--to <path>`. 
 rsync -avP ./kengram-backup-*.tar.gz ron@target.tailnet.ts.net:/tmp/
 ```
 
-**Target machine.** Prereqs (per the [Install prerequisites](#install-prerequisites) section). On a fresh box: install Docker / Rust / sqlx-cli / Ollama, clone the repo, `docker compose up -d postgres`, then bring the schema to head:
+**Target machine.** Prereqs (per the [Install prerequisites](#install-prerequisites) section). On a fresh box: install Docker / Rust (and Ollama if you tag), clone the repo, `docker compose up -d postgres`, then bring the schema to head:
 
 ```bash
-sqlx migrate run
+cargo run --bin kengram -- migrate
 ```
 
 Then restore. On an empty target the `--force` flag is unnecessary; on a target with existing thoughts, `--force` is required and the command first prints a dry-run summary:
@@ -801,7 +806,7 @@ cargo run --bin kengram -- restore --from /tmp/kengram-backup-*.tar.gz --force
 
 | Mismatch | Outcome |
 |---|---|
-| Target schema head < source | Refuses. Run `sqlx migrate run` on target first. |
+| Target schema head < source | Refuses. Run `kengram migrate` on target first. |
 | Target schema head > source | Refuses. Restore on a matching kengram version, or use `--skip-version-check`. |
 | Embedder `model_id` / dimensions differ | Warns only — embeddings restore as-is; run `kengram embed-backfill` after if you want to recompute under the new model. |
 | Tagger `model_id` or `version` differs | Warns only — tags restore as-is; `kengram tag --rerun --since 1970-01-01T00:00:00Z` to refresh. |
@@ -927,7 +932,7 @@ This means `[tagger].provider` resolved to `""`. Set it to `"openai-compatible"`
 
 **Reranker timeout.** When the reranker is unreachable or slow, the pipeline silently degrades to RRF + recency. The response has `rerank_used: false`; results still come back. No error is raised. If reranks are systematically falling through, check the TEI container health and `[reranker].timeout_seconds`.
 
-**Port collisions on `:8081`.** docker-compose maps TEI to host `:8081`, and the kengram serve default is also `:8081`. When both run on the same machine, set `[server].bind` away from `:8081` (`127.0.0.1:8082` for local Tier 0, or `0.0.0.0:8082` + `allowed_hosts` for Tailnet Tier 1 — the M5.2 history). The other direction works too — remap TEI to a different host port in `docker-compose.yml` — but moving kengram is usually less disruptive.
+**Port collisions on `:8080`.** docker-compose maps TEI to host `:8080`, and the built-in kengram serve default is also `:8080`. When both run on the same machine, set `[server].bind` away from `:8080`: the quick-start config uses `127.0.0.1:8081` (or use `0.0.0.0:8081` + `allowed_hosts` for Tailnet Tier 1). The other direction works too — remap TEI to a different host port in `docker-compose.yml` — but moving kengram is usually less disruptive.
 
 **Tagger schema field stripped by claude.ai's MCP client.** The hosted claude.ai web client strips optional MCP tool fields whose JSON schema lacks a concrete `type`. The fix (M5.2) is to declare `tag_filter` and `metadata` on the relevant tools as `Option<Map<String, Value>>` rather than `Option<Value>`, so schemars renders `type: ["object", "null"]` (concrete) rather than letting `type` go missing. If a new tool field goes missing in the claude.ai client but works in `mcp-inspector`, check the field's Rust type — `serde_json::Value` is too lax, use a concrete container.
 
@@ -935,7 +940,7 @@ This means `[tagger].provider` resolved to `""`. Set it to `"openai-compatible"`
 
 ## Port conflicts
 
-If something else already binds `5432`, edit `docker-compose.yml` to map a different host port (e.g. `"5433:5432"`) and update `DATABASE_URL` accordingly. Same for `8081` — see the troubleshooting note above on the kengram-vs-TEI collision.
+If something else already binds `5432`, edit `docker-compose.yml` to map a different host port (e.g. `"5433:5432"`) and update `DATABASE_URL` accordingly. Same for `8080` — see the troubleshooting note above on the kengram-vs-TEI collision.
 
 ## Production note
 

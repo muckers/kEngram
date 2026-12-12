@@ -566,4 +566,44 @@ mod tests {
         assert!(!c.tagger.scope_vocab_enabled);
         assert_eq!(c.tagger.scope_vocab_size, 20);
     }
+
+    /// `config/kengram.quickstart.toml` (used by the launch scripts when no
+    /// home config exists) must match what `start_stack.sh` brings up, per
+    /// `docker-compose.yml`. The config structs ignore unknown keys, so a
+    /// typo would silently fall back to a default; pin the values instead.
+    #[test]
+    fn quickstart_config_matches_the_compose_stack() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../config/kengram.quickstart.toml"
+        );
+        let c: Config = Figment::new()
+            .merge(Serialized::defaults(Config::default()))
+            .merge(Toml::file(path))
+            .extract()
+            .expect("quickstart config parses");
+        // 8081, not the 8080 default: the TEI reranker container owns 8080.
+        assert_eq!(c.server.bind, "127.0.0.1:8081");
+        assert_eq!(
+            c.database.url,
+            "postgres://kengram:kengram@localhost:5432/kengram"
+        );
+        // The CPU-only ollama-embed container, not a host Ollama on 11434.
+        assert_eq!(c.embedder.provider, "openai-compatible");
+        assert_eq!(c.embedder.endpoint, "http://localhost:11435/v1");
+        assert_eq!(c.embedder.model, "bge-m3");
+        assert_eq!(c.embedder.model_id, "bge-m3:1024");
+        assert_eq!(c.embedder.dimensions, 1024);
+        assert_eq!(c.embedder.timeout_seconds, 30);
+        assert_eq!(c.reranker.provider, "tei");
+        assert_eq!(c.reranker.endpoint, "http://localhost:8080");
+        assert_eq!(c.reranker.model_id, "cross-encoder/ms-marco-MiniLM-L-6-v2");
+        assert!(c.web.enabled);
+        // The server must have a tagger configured to queue tag jobs at
+        // capture; `start_worker.sh off` disables only the worker's drainer.
+        assert_eq!(c.tagger.provider, "openai-compatible");
+        assert_eq!(c.tagger.endpoint, "http://localhost:11434/v1");
+        assert_eq!(c.tagger.model_name, "qwen3-coder:30b");
+        assert_eq!(c.tagger.model_id, "ollama/qwen3-coder:30b");
+    }
 }

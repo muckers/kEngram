@@ -1,0 +1,51 @@
+# Quick-start config: matches the containers ./start_stack.sh brings up.
+#
+# ./start_server.sh and ./start_worker.sh pass this file with --config ONLY
+# when you have no ~/.config/kengram/kengram.toml. Once you write your own
+# config (start from config/kengram.example.toml), the scripts use yours and
+# ignore this file. To make it yours (so direct `kengram` commands use it too):
+#   mkdir -p ~/.config/kengram && cp config/kengram.quickstart.toml ~/.config/kengram/kengram.toml
+#
+# Ports, per docker-compose.yml:
+#   Postgres + pgvector   localhost:5432    (kengram-postgres)
+#   Embedder (bge-m3)     localhost:11435   (kengram-ollama-embed, CPU-only;
+#                                            kept off :11434 so it never
+#                                            collides with a host Ollama)
+#   Reranker (TEI)        localhost:8080    (kengram-tei, MiniLM cross-encoder)
+#   kengram serve         127.0.0.1:8081    (MCP at /mcp, web UI at /)
+#   Tagger (optional)     localhost:11434   (your own Ollama, not a container)
+
+[server]
+bind = "127.0.0.1:8081"
+
+[database]
+url = "postgres://kengram:kengram@localhost:5432/kengram"
+
+[embedder]
+provider = "openai-compatible"
+endpoint = "http://localhost:11435/v1"
+model = "bge-m3"
+model_id = "bge-m3:1024"
+dimensions = 1024
+# CPU embedding: the first call loads bge-m3, which can exceed the 5 s default.
+timeout_seconds = 30
+
+[reranker]
+provider = "tei"
+endpoint = "http://localhost:8080"
+model_id = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+
+# Read-only search / thought / graph / scopes UI at http://127.0.0.1:8081/
+[web]
+enabled = true
+
+# Tagging via a local Ollama on :11434 (`ollama pull qwen3-coder:30b`). The
+# server never calls the tagger; it only queues a tag job per new thought, so
+# it needs no Ollama. `./start_worker.sh off` leaves the queue alone; running
+# the worker without `off` tags the backlog. Override any field with
+# KENGRAM_TAGGER__* (e.g. KENGRAM_TAGGER__MODEL_NAME=gemma3:12b).
+[tagger]
+provider = "openai-compatible"
+endpoint = "http://localhost:11434/v1"
+model_name = "qwen3-coder:30b"
+model_id = "ollama/qwen3-coder:30b"
