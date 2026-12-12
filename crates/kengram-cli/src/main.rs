@@ -35,7 +35,9 @@ use crate::config::{Config, EmbedderConfig, RerankerConfig, TaggerConfig, Worker
     about = "Self-hosted MCP-native memory service"
 )]
 struct Cli {
-    /// Path to an `kengram.toml` config file. Overrides `~/.config/kengram/kengram.toml`.
+    /// Path to a `kengram.toml` config file, layered on top of
+    /// `~/.config/kengram/kengram.toml`: keys set here win, keys left out keep
+    /// that file's values. `KENGRAM_*` env vars override both.
     #[arg(long, global = true)]
     config: Option<PathBuf>,
 
