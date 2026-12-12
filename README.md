@@ -89,7 +89,31 @@ Thoughts captured while the worker ran with `off` stay queued for tagging, so th
 
 ### Run it for real
 
-For a long-running install, build a release binary (`cargo build --release`, then copy `target/release/kengram` onto your `PATH`), write `~/.config/kengram/kengram.toml` (start from `config/kengram.quickstart.toml` if you keep the Docker stack; [`config/kengram.example.toml`](config/kengram.example.toml) documents every field), and run `kengram serve` and `kengram worker` as services. [docs/linux-autostart.md](docs/linux-autostart.md) covers systemd on a headless Linux server.
+For a long-running install, get a `kengram` binary onto your `PATH` (a [prebuilt one](#prebuilt-binaries), or `cargo build --release` and copy `target/release/kengram`), write `~/.config/kengram/kengram.toml` (start from `config/kengram.quickstart.toml` if you keep the Docker stack; [`config/kengram.example.toml`](config/kengram.example.toml) documents every field), and run `kengram serve` and `kengram worker` as services. [docs/linux-autostart.md](docs/linux-autostart.md) covers systemd on a headless Linux server.
+
+### Prebuilt binaries
+
+Releases from v0.6.1 on carry prebuilt binaries, built by GitHub Actions from the release tag: static Linux binaries for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, and `aarch64-apple-darwin` for Apple Silicon Macs. Each archive holds the binary, the licenses, and the quick-start and example configs. To download one and check it:
+
+```bash
+target=x86_64-unknown-linux-musl     # or aarch64-unknown-linux-musl, aarch64-apple-darwin
+base=https://github.com/muckers/kEngram/releases/latest/download
+curl -fsSLO "$base/kengram-$target.tar.gz"
+curl -fsSLO "$base/SHA256SUMS"
+
+# Integrity: the archive matches the published checksum.
+grep " kengram-$target.tar.gz\$" SHA256SUMS | shasum -a 256 -c    # or: sha256sum -c
+
+# Provenance: GitHub signed that this archive was built by this repo's
+# release workflow, from the tagged commit.
+gh attestation verify "kengram-$target.tar.gz" --repo muckers/kEngram
+
+tar -xzf "kengram-$target.tar.gz"
+sudo install -m 0755 "kengram-$target/kengram" /usr/local/bin/kengram
+kengram --version
+```
+
+The binary still needs Postgres + pgvector and an embedder (see [What you're running](#what-youre-running)); the repo's `docker-compose.yml` provides both, matching the archive's `config/kengram.quickstart.toml`. On macOS, a binary downloaded with a browser (rather than `curl`) is quarantined until you run `xattr -d com.apple.quarantine kengram`.
 
 ## Connecting MCP clients
 

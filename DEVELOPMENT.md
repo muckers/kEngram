@@ -758,6 +758,26 @@ Heal-then-drain: finds thoughts missing an embedding row for the active model, e
 
 Exit code is non-zero on partial failure (`failed > 0`), suitable for cron-style retry.
 
+### Cutting a release
+
+Releases are tag-driven. `.github/workflows/release.yml` builds the binaries on GitHub Actions and attaches them to a **draft** release; a person publishes it. Publishing also triggers Glama's Auto-Release, so the binaries must be attached first, and with immutable releases on, assets can't be changed after publishing.
+
+1. **Release PR.** Bump `[workspace.package].version` in `Cargo.toml` (and `Cargo.lock`), fold `## [Unreleased]` in `CHANGELOG.md` into a dated section with compare links, update CLAUDE.md's current state. Merge.
+2. **Tag the merge commit and push the tag:**
+
+   ```bash
+   git fetch origin && git tag -a vX.Y.Z <merge-sha> -m "Release vX.Y.Z: <summary>"
+   git push origin vX.Y.Z
+   ```
+
+   The workflow refuses a tag that doesn't match the `Cargo.toml` version.
+3. **Wait for the workflow** (Actions tab, about 10–15 minutes). It builds the three targets, checks each binary's `--version`, attests each archive, and creates a draft release with the archives plus `SHA256SUMS`.
+4. **Write the notes** into the draft: `gh release edit vX.Y.Z --title "vX.Y.Z — <summary>" --notes-file notes.md`.
+5. **Check the draft:** download one archive and run the README's two verify commands.
+6. **Publish:** `gh release edit vX.Y.Z --draft=false`.
+
+To test the workflow without releasing, run it from the Actions tab (**Run workflow**): it builds, attests, and keeps the archives as workflow artifacts, but uploads nothing. PRs that change the workflow run the same dry run, without attestations.
+
 ### Migrating between machines
 
 `kengram backup` and `kengram restore` wrap `pg_dump` / `pg_restore` with a `manifest.json` sidecar (kengram version, schema head version, embedder model, tagger version, corpus counts). Restore validates the manifest against the target before touching anything destructive.
