@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- **Prebuilt release binaries.** `.github/workflows/release.yml` builds
+  kengram on GitHub Actions when a `v*` tag is pushed: static musl binaries
+  for Linux x86_64 and arm64, and macOS arm64. Each archive ships with a
+  `SHA256SUMS` entry and a signed build-provenance attestation
+  (`gh attestation verify … --repo muckers/kEngram`), and lands on a draft
+  release for a person to publish. Third-party actions are pinned to commit
+  SHAs, there are no build caches, and each job gets only the permissions it
+  uses. macOS signing and notarization switch on once the Apple secrets are
+  added. The README covers download and verification; DEVELOPMENT.md has
+  the release checklist.
+
 ### Fixed
 - **The quick start works on a fresh checkout.** With no
   `~/.config/kengram/kengram.toml`, it depended on built-in defaults that
