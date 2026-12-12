@@ -6,6 +6,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-12
+
+kEngram gains a second transport: `kengram stdio` serves the same tools
+over stdin/stdout to a client that launches it as a child process, which is
+how Glama's MCP directory inspects servers (and how stdio-only clients
+connect). A recipe in `contrib/glama/` runs it in a self-contained container.
+Logs move to stderr for every command, and the two weakest tool descriptions
+are rewritten. No migrations, no config changes, no wire change on `/mcp`.
+
+**Upgrade note:** nothing to migrate. Logs now go to stderr instead of stdout;
+under systemd both streams reach the journal, so nothing changes there, but
+any script that read logs from kengram's stdout should read stderr.
+
 ### Added
 - **`kengram stdio`: MCP over stdin/stdout.** Serves the same tools as
   `kengram serve` to one client that launches kengram as a child process
@@ -245,7 +258,8 @@ thoughts in Postgres + pgvector and exposes them to any MCP-capable client.
 - No Prometheus metrics or eval suite yet (remaining M7 scope).
 - Tagger output quality varies by base model; tags are advisory only.
 
-[Unreleased]: https://github.com/muckers/kEngram/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/muckers/kEngram/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/muckers/kEngram/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/muckers/kEngram/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/muckers/kEngram/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/muckers/kEngram/compare/v0.3.0...v0.4.0
