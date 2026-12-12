@@ -1,8 +1,11 @@
 # kEngram
 
+[![Latest release](https://img.shields.io/github/v/release/muckers/kEngram)](https://github.com/muckers/kEngram/releases/latest)
 [![muckers/kEngram MCP server](https://glama.ai/mcp/servers/muckers/kEngram/badges/score.svg)](https://glama.ai/mcp/servers/muckers/kEngram)
 
 Self-hosted, MCP-native memory service for AI agents. Single Rust binary; Postgres + pgvector backing store; vendor-neutral via an OpenAI-compatible embedding endpoint.
+
+**Install:** [prebuilt binaries](#prebuilt-binaries) for Linux (x86_64, arm64) and Apple Silicon Macs from the [latest release](https://github.com/muckers/kEngram/releases/latest), or build from source with the [quick start](#quick-start).
 
 > *kEngram* — **ken** (to know) + **-gram** (a recorded mark): a recorded unit of knowing. The name nods to the *engram*, the hypothetical trace a memory leaves in the brain.
 
@@ -93,7 +96,7 @@ For a long-running install, get a `kengram` binary onto your `PATH` (a [prebuilt
 
 ### Prebuilt binaries
 
-Releases from v0.6.1 on carry prebuilt binaries, built by GitHub Actions from the release tag: static Linux binaries for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, and `aarch64-apple-darwin` for Apple Silicon Macs. Each archive holds the binary, the licenses, and the quick-start and example configs. To download one and check it:
+Releases from v0.6.1 on carry prebuilt binaries, built by GitHub Actions from the release tag: static Linux binaries for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, and `aarch64-apple-darwin` for Apple Silicon Macs. Each archive holds the binary, the licenses, and the quick-start and example configs. Download one from the [latest release](https://github.com/muckers/kEngram/releases/latest) page, or fetch and check it from the shell:
 
 ```bash
 target=x86_64-unknown-linux-musl     # or aarch64-unknown-linux-musl, aarch64-apple-darwin
