@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-12-12
+
+The first release with prebuilt binaries: static Linux binaries (x86_64,
+arm64) and a macOS arm64 binary, built by GitHub Actions from this tag, each
+with a `SHA256SUMS` entry and a signed build-provenance attestation. The
+README quick start also works on a fresh checkout now; it had depended on
+the author's own config. No migrations, no config-format changes, no wire
+change on `/mcp`.
+
+**Upgrade note:** nothing to migrate. Swap the binary and restart. The macOS
+binary is not notarized yet: after a browser download, run
+`xattr -d com.apple.quarantine kengram` once (`curl` downloads are
+unaffected).
+
 ### Added
 - **Prebuilt release binaries.** `.github/workflows/release.yml` builds
   kengram on GitHub Actions when a `v*` tag is pushed: static musl binaries
@@ -45,6 +59,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ~18 GB model, is an optional later step. Claude Desktop can launch
   `kengram stdio` directly instead of going through the `mcp-remote` bridge.
   DEVELOPMENT.md matches.
+- **Removed the unused `tokio-cron-scheduler` workspace dependency,** which
+  fresh toolchains warned about on every build.
+- **Smaller Glama inspection image** (2.41 GB → 1.54 GB): `contrib/glama/`
+  installs, uses, and deletes the Rust toolchain in one build step.
 
 ## [0.6.0] — 2026-12-12
 
@@ -298,7 +316,8 @@ thoughts in Postgres + pgvector and exposes them to any MCP-capable client.
 - No Prometheus metrics or eval suite yet (remaining M7 scope).
 - Tagger output quality varies by base model; tags are advisory only.
 
-[Unreleased]: https://github.com/muckers/kEngram/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/muckers/kEngram/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/muckers/kEngram/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/muckers/kEngram/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/muckers/kEngram/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/muckers/kEngram/compare/v0.4.0...v0.4.1
