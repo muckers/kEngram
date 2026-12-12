@@ -21,10 +21,14 @@ base, whose own repositories carry Postgres 17 and pgvector 0.8.
 ```json
 [
   "apt-get update && apt-get install -y --no-install-recommends build-essential postgresql-17 postgresql-17-pgvector && rm -rf /var/lib/apt/lists/*",
-  "curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable",
-  "SQLX_OFFLINE=true /root/.cargo/bin/cargo build --release --locked -p kengram-cli && install -m 0755 target/release/kengram /usr/local/bin/kengram && rm -rf target /root/.cargo/registry"
+  "curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable && SQLX_OFFLINE=true /root/.cargo/bin/cargo build --release --locked -p kengram-cli && install -m 0755 target/release/kengram /usr/local/bin/kengram && rm -rf target /root/.cargo /root/.rustup"
 ]
 ```
+
+The toolchain is installed, used, and deleted in one step on purpose: each
+step becomes its own image layer, so deleting `/root/.rustup` in a later step
+would hide it without shrinking the image. The binary needs only the system C
+libraries at runtime.
 
 **CMD arguments**
 
