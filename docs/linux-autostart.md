@@ -67,8 +67,10 @@ scope.
    target/release/kengram /usr/local/bin/kengram`) and point `@@KENGRAM_BIN@@`
    there instead.
 4. **Config present** at `~/.config/kengram/kengram.toml` (copy
-   `config/kengram.example.toml` and edit). Note `[server].bind` (default
-   `127.0.0.1:8080`) — that's the endpoint you'll verify against. The running
+   `config/kengram.quickstart.toml` if you run the repo's Docker stack, or
+   `config/kengram.example.toml`, and edit). Note `[server].bind` (`127.0.0.1:8081`
+   in the quick-start file; built-in default `127.0.0.1:8080`, which the TEI
+   container also uses) — that's the endpoint you'll verify against. The running
    binary reads this file plus `KENGRAM_*` env vars; it does **not** read plain
    `DATABASE_URL`.
 5. **Stack initialized once, interactively:**

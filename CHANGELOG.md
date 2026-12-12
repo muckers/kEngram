@@ -6,6 +6,34 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- **The quick start works on a fresh checkout.** With no
+  `~/.config/kengram/kengram.toml`, it depended on built-in defaults that
+  didn't match the containers `start_stack.sh` runs:
+  - `kengram serve` defaulted to `:8080`, which the TEI reranker container
+    already owns;
+  - the embedder pointed at a host Ollama on `:11434` instead of the
+    `ollama-embed` container on `:11435`;
+  - the reranker was never enabled;
+  - the server never queued tag jobs, so the worker's default tagging did
+    nothing.
+
+  `start_server.sh` and `start_worker.sh` now pass the new
+  `config/kengram.quickstart.toml` when no home config exists, and a test
+  pins it to the compose stack. Setups with a `kengram.toml` are unchanged;
+  without one, any `KENGRAM_*` env vars you set still win, but unset keys now
+  take the quick-start values instead of the built-in defaults. The scripts
+  also `cd` to the repo root, so they work from any directory.
+
+### Changed
+- **README quick start rewritten.** It opens with what kengram needs
+  (Postgres + pgvector required, an embedder for semantic search, reranker
+  and tagger optional). Prerequisites shrink to Docker and Rust:
+  `kengram migrate` replaces `sqlx migrate run`, and tagging, with its
+  ~18 GB model, is an optional later step. Claude Desktop can launch
+  `kengram stdio` directly instead of going through the `mcp-remote` bridge.
+  DEVELOPMENT.md matches.
+
 ## [0.6.0] — 2026-12-12
 
 kEngram gains a second transport: `kengram stdio` serves the same tools

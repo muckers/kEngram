@@ -24,56 +24,72 @@ For design rationale see [`DESIGN.md`](DESIGN.md); per-milestone scope and progr
 
 ## Quick start
 
+### What you're running
+
+`kengram` is a single self-contained binary: the MCP server, the background worker, migrations, backups, and the web UI are all subcommands of it. It relies on services it doesn't run itself:
+
+| Service | Needed? | Without it |
+|---|---|---|
+| **Postgres 16+ with pgvector** | Required | kengram won't start |
+| **Embedder** (Ollama, TEI, or any OpenAI-compatible `/v1/embeddings`) | Needed for semantic search | Search falls back to lexical (trigram) matching only |
+| Reranker (TEI) | Optional | Results skip the cross-encoder re-scoring pass |
+| Tagger (any OpenAI-compatible LLM) | Optional | No tags and no auto-emitted links; capture and search work normally |
+
+The quick start runs Postgres, the embedder, and the reranker in Docker via `./start_stack.sh`, so all you install is Docker and Rust.
+
 ### Prereqs
 
-Install once if you don't already have them. See [DEVELOPMENT.md](DEVELOPMENT.md#install-prerequisites) for notes on each.
-
 ```bash
-# Docker Desktop — https://www.docker.com/products/docker-desktop/
+# Docker Desktop (or Docker Engine on Linux): https://docs.docker.com/get-docker/
 
 # Rust toolchain (latest stable):
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-
-# sqlx-cli matching the workspace's sqlx 0.8 + Postgres + rustls stack:
-cargo install sqlx-cli --no-default-features --features rustls,postgres
-
-# Ollama (macOS):
-brew install ollama   # or: download from https://ollama.com/
 ```
 
-### Run
+See [DEVELOPMENT.md](DEVELOPMENT.md#install-prerequisites) for notes on each.
 
-The fastest path uses the launch scripts at the repo root. (Manual steps and customization: [DEVELOPMENT.md](DEVELOPMENT.md#manual-setup-advanced).)
+### Try it
+
+From the repo root:
 
 ```bash
-# 0. Pull the tagger model once into the host Ollama. The embedder runs
-#    in Docker — start_stack.sh pulls bge-m3 into the ollama-embed
-#    container on first run, so you don't pull it on the host.
-ollama pull qwen3-coder:30b        # tagging (worker, on by default)
-
-# 1. Backing containers (Postgres + TEI reranker + ollama-embed for
-#    embeddings); waits for Postgres + ollama-embed to be ready.
+# 1. Backing containers: Postgres + pgvector (:5432), the bge-m3 embedder
+#    (:11435), and the TEI reranker (:8080). The first run pulls bge-m3
+#    (~1.3 GB) into the embedder container.
 ./start_stack.sh
 
-# 2. Apply migrations (idempotent; safe to re-run)
-export DATABASE_URL='postgres://kengram:kengram@localhost:5432/kengram'
-sqlx migrate run
+# 2. Create the schema (idempotent; safe to re-run). Builds kengram first.
+cargo run --bin kengram -- migrate
 
-# 3. Terminal 1 — MCP server (binds 127.0.0.1:8081, MCP endpoint /mcp)
+# 3. Terminal 1: the MCP server on http://127.0.0.1:8081/mcp,
+#    web UI at http://127.0.0.1:8081/
 ./start_server.sh
 
-# 4. Terminal 2 — worker (drains embeddings + tags; pass `off` for embed-only)
-./start_worker.sh
+# 4. Terminal 2: the worker, which embeds new thoughts. `off` skips tagging.
+./start_worker.sh off
 
-# When done — server/worker stop with Ctrl-C; halt the containers with:
+# When done: Ctrl-C the server and worker, then stop the containers.
 ./stop_stack.sh                    # add --down to also remove the containers
 ```
 
-A freshly-captured thought returns `embedding_status: "pending"` — that's normal; the worker picks it up on the next tick (default 5 seconds) and the vector becomes searchable. Lexical (trigram) search finds it immediately, so retrieval works during the gap.
+Then point an MCP client at `http://127.0.0.1:8081/mcp` (see [Connecting MCP clients](#connecting-mcp-clients)). A new thought returns `embedding_status: "pending"` at first. That's normal: the worker embeds it on its next tick (every 5 seconds by default), and lexical search finds it immediately.
 
-Once the server is up, point an MCP client at `http://127.0.0.1:8081/mcp` — see [Connecting MCP clients](#connecting-mcp-clients).
+With no `~/.config/kengram/kengram.toml`, the launch scripts use [`config/kengram.quickstart.toml`](config/kengram.quickstart.toml), which matches the containers `start_stack.sh` runs. Running `kengram` yourself (e.g. `cargo run --bin kengram -- stats`) reads only the home config, so either pass `--config config/kengram.quickstart.toml` or make it your config: `mkdir -p ~/.config/kengram && cp config/kengram.quickstart.toml ~/.config/kengram/kengram.toml`. Once a home config exists, the scripts use it.
 
-To make the stack, server, and worker start automatically on boot (Linux/systemd, headless single-server), see [docs/linux-autostart.md](docs/linux-autostart.md).
+### Add tagging (optional)
+
+The tagger is an LLM that reads each new thought and records people, entities, topics, and links. The quick-start config uses a local [Ollama](https://ollama.com/) on `:11434`:
+
+```bash
+ollama pull qwen3-coder:30b        # ~18 GB; any OpenAI-compatible model works
+./start_worker.sh                  # without `off`: embeds and tags
+```
+
+Thoughts captured while the worker ran with `off` stay queued for tagging, so this run tags them too. Pull the model first: a job whose tagging fails (model missing, Ollama down for ~25 s) is dropped. To tag anything that was missed: `cargo run --bin kengram -- --config config/kengram.quickstart.toml tag`. To try a smaller model, override the name and its provenance ID together: `KENGRAM_TAGGER__MODEL_NAME=gemma3:12b KENGRAM_TAGGER__MODEL_ID=ollama/gemma3:12b ./start_worker.sh`. For vLLM, OpenRouter, or a permanent change, see [Configuration presets](DEVELOPMENT.md#configuration-presets-and-troubleshooting).
+
+### Run it for real
+
+For a long-running install, build a release binary (`cargo build --release`, then copy `target/release/kengram` onto your `PATH`), write `~/.config/kengram/kengram.toml` (start from `config/kengram.quickstart.toml` if you keep the Docker stack; [`config/kengram.example.toml`](config/kengram.example.toml) documents every field), and run `kengram serve` and `kengram worker` as services. [docs/linux-autostart.md](docs/linux-autostart.md) covers systemd on a headless Linux server.
 
 ## Connecting MCP clients
 
@@ -106,7 +122,24 @@ All ten tools (see below) are available with full schemas.
 
 ### Claude Desktop
 
-stdio-only, so a bridge process is required. The community-standard `mcp-remote` (Node, runs via `npx`) relays stdio ↔ HTTP:
+Claude Desktop speaks stdio, so either let it launch kengram directly or bridge to a running server.
+
+**Direct (`kengram stdio`).** Claude Desktop starts its own kengram process against the same database. Build once with `cargo build --release`, then use absolute paths (Claude Desktop doesn't inherit your shell's PATH). Drop the two `--config` arguments if you have a `~/.config/kengram/kengram.toml`:
+
+```jsonc
+{
+  "mcpServers": {
+    "kengram": {
+      "command": "/path/to/kEngram/target/release/kengram",
+      "args": ["--config", "/path/to/kEngram/config/kengram.quickstart.toml", "stdio"]
+    }
+  }
+}
+```
+
+Keep `./start_worker.sh` running so new thoughts get embedded. The stdio process serves MCP only, with no web UI.
+
+**Bridge to a running server.** The community-standard `mcp-remote` (Node, runs via `npx`) relays stdio ↔ HTTP to `kengram serve`; use this to reach a server on another machine:
 
 ```jsonc
 // ~/Library/Application Support/Claude/claude_desktop_config.json (macOS)
@@ -142,7 +175,7 @@ stdio-only, so a bridge process is required. The community-standard `mcp-remote`
 Two gotchas worth knowing:
 
 - **Absolute path to `npx`.** Claude Desktop on macOS doesn't inherit your shell's PATH, so bare `npx` resolves to nothing and the bridge silently fails to start. Use the absolute path (`/opt/homebrew/bin/npx` for Homebrew on Apple Silicon, `/usr/local/bin/npx` on Intel Macs, `which npx` to confirm yours).
-- **Port collisions.** If you're running TEI on `:8080` you've probably moved kengram to `:8081` — match that in the URL.
+- **Port collisions.** The quick start runs kengram on `:8081` because the TEI reranker container owns `:8080`. If you changed `[server].bind`, match it in the URL.
 
 Server-side, the host running kengram needs `[server].bind` set to a non-loopback address (`0.0.0.0:<port>` or the Tailscale interface IP) AND `[server].allowed_hosts` populated with the hostnames / IPs the client uses — see [DEVELOPMENT.md Configuration reference](DEVELOPMENT.md#configuration-reference) for the `[server]` table and a worked allowlist example.
 
